@@ -1,0 +1,322 @@
+package app.tinyreader;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.regex.*;
+
+public class Reader extends Activity {
+    private static final int INK=0xff163e35, PALE=0xffe1ebdf, MUTED=0xff50645e, PAPER=0xfff6f6ef;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private LinearLayout library;
+    private EditText editor;
+    private TextView status;
+    private Button read, link, pdf, clear;
+    private MediaPlayer player;
+    private File playing;
+    private volatile boolean cancel;
+    private boolean generating;
+    private final Handler timer=new Handler(Looper.getMainLooper());
+
+    private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
+    private void box(View view,int color,int radius) {
+        GradientDrawable shape=new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        view.setBackground(shape);
+    }
+    private LinearLayout group(boolean horizontal) {
+        LinearLayout layout=new LinearLayout(this);
+        layout.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        if(horizontal) layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+    private TextView label(String value,int size,int color) {
+        TextView t=new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setPadding(0,dp(5),0,dp(5));
+        return t;
+    }
+    private Button button(String title,boolean primary,View.OnClickListener onClick) {
+        Button b=new Button(this);
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setTextColor(primary?Color.WHITE:INK);
+        b.setTextSize(primary?17:14);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dp(12),0,dp(12),0);
+        b.setMinHeight(dp(48));
+        b.setStateListAnimator(null);
+        box(b,primary?INK:PALE,16);
+        b.setOnClickListener(onClick);
+        return b;
+    }
+    private void flex(LinearLayout row,View child) {
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);
+        params.setMarginEnd(dp(6));
+        row.addView(child,params);
+    }
+    private void gap(LinearLayout parent,int height) { parent.addView(new Space(this),-1,dp(height)); }
+
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(PAPER);
+        getWindow().setNavigationBarColor(PAPER);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setBackgroundColor(PAPER);
+        LinearLayout body=group(false);
+        body.setPadding(dp(20),dp(24),dp(20),dp(32));
+        scroll.addView(body);
+        TextView title=label("Tiny Reader",36,INK);
+        title.setTypeface(Typeface.SERIF,Typeface.BOLD);
+        body.addView(title);
+        body.addView(label("Otis    /    English    ·    Kitten 2 Nano",14,MUTED));
+        gap(body,18);
+        LinearLayout actions=group(true);
+        link=button("Fetch link",false,v->askLink());
+        pdf=button("Open PDF",false,v->startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1));
+        clear=button("Clear",false,v->editor.setText(""));
+        flex(actions,link);
+        flex(actions,pdf);
+        actions.addView(clear);
+        body.addView(actions);
+        gap(body,12);
+        editor=new EditText(this);
+        editor.setHint("Paste text here, or import an article or PDF…");
+        editor.setTextColor(INK);
+        editor.setHintTextColor(MUTED);
+        editor.setTextSize(17);
+        editor.setGravity(Gravity.TOP);
+        editor.setPadding(dp(16),dp(14),dp(16),dp(14));
+        editor.setVerticalScrollBarEnabled(true);
+        editor.setOnTouchListener((v,e)->{
+            if(v.canScrollVertically(1)||v.canScrollVertically(-1))
+                v.getParent().requestDisallowInterceptTouchEvent(e.getAction()!=MotionEvent.ACTION_UP);
+            return false;
+        });
+        box(editor,Color.WHITE,18);
+        body.addView(editor,-1,dp(182));
+        gap(body,12);
+        read=button("Read aloud",true,v->generate());
+        body.addView(read,-1,dp(54));
+        status=label("Speech stays on this device.",14,MUTED);
+        body.addView(status);
+        gap(body,18);
+        TextView heading=label("Recordings",24,INK);
+        heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
+        body.addView(heading);
+        body.addView(label("Saved on this device for 30 days",14,MUTED));
+        library=group(false);
+        body.addView(library);
+        setContentView(scroll);
+        Expiry.schedule(this);
+    }
+
+    private void askLink() {
+        EditText url=new EditText(this);
+        url.setSingleLine();
+        url.setHint("https://…");
+        url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        String pasted=editor.getText().toString().trim();
+        if(pasted.startsWith("https://") && !pasted.contains(" ")) url.setText(pasted);
+        new AlertDialog.Builder(this).setTitle("Fetch an article")
+            .setMessage("Connect to this site and replace the editor with its text.")
+            .setView(url).setNegativeButton("Cancel",null)
+            .setPositiveButton("Fetch",(d,w)->{
+                String address=url.getText().toString().trim();
+                importText(()->Imports.link(address));
+            }).show();
+    }
+
+    protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if(request==1 && result==RESULT_OK && data!=null && data.getData()!=null)
+            importText(()->Imports.pdf(this,data.getData()));
+    }
+
+    private void setBusy(boolean value,String message) {
+        if(!value) generating=false;
+        for(View v:new View[]{editor,link,pdf,clear,read}) {
+            v.setEnabled(!value);
+            v.setAlpha(value?0.65f:1f);
+        }
+        read.setText(generating?"Cancel recording":"Read aloud");
+        if(generating) { read.setEnabled(true); read.setAlpha(1f); }
+        if(value) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        status.setText(message);
+    }
+
+    private void importText(Callable<String> source) {
+        setBusy(true,"Extracting text…");
+        worker.execute(()->{
+            try {
+                String text=source.call();
+                runOnUiThread(()->{
+                    if(text.isEmpty()) setBusy(false,"No text found. Try a text PDF or paste the article.");
+                    else {
+                        editor.setText(text);
+                        setBusy(false,"Review the text before reading.");
+                    }
+                });
+            } catch(Exception ex) {
+                runOnUiThread(()->setBusy(false,"Couldn’t import. Try a public HTTPS page or an unlocked text PDF."));
+            }
+        });
+    }
+
+
+    private void generate() {
+        if(generating) {
+            cancel=true;
+            read.setEnabled(false);
+            status.setText("Stopping after this phrase…");
+            return;
+        }
+        String text=editor.getText().toString().trim();
+        if(text.isEmpty()) { status.setText("Paste text or import a document first."); return; }
+        if(text.matches("https?://\\S+")) { askLink(); return; }
+        if(text.length()>50000) { status.setText("Read up to 50,000 characters at a time."); return; }
+        stop();
+        refresh();
+        cancel=false;
+        generating=true;
+        setBusy(true,"Loading Otis…");
+        worker.execute(()->{
+            File temp=null;
+            try {
+                temp=File.createTempFile("speech",".part",getCacheDir());
+                try(Speech engine=new Kitten(getAssets()::open)) {
+                    Wav.generate(engine,Numbers.expand(text),temp,
+                        p->{
+                            if(cancel) throw new CancellationException();
+                            runOnUiThread(()->status.setText("Recording with Otis · "+p+"%"));
+                        });
+                }
+                if(cancel) throw new CancellationException();
+                String title=text.replaceAll("[^\\p{L}\\p{N} ]+"," ").replaceAll(" +"," ").trim();
+                if(title.isEmpty()) title="Recording";
+                File file=new File(getFilesDir(),System.currentTimeMillis()+"-"+title.substring(0,Math.min(46,title.length())).trim()+".wav");
+                if(!temp.renameTo(file)) throw new IOException();
+                runOnUiThread(()->{
+                    if(isDestroyed()) return;
+                    setBusy(false,"Saved to Recordings.");
+                    if(hasWindowFocus()) play(file);
+                    else refresh();
+                });
+            } catch(CancellationException ex) {
+                runOnUiThread(()->setBusy(false,"Recording cancelled."));
+            } catch(Exception ex) {
+                runOnUiThread(()->setBusy(false,"Couldn’t record. Check storage and try a shorter English passage."));
+            } finally { if(temp!=null) temp.delete(); }
+        });
+    }
+
+    private void stop() {
+        if(player!=null) player.release();
+        player=null;
+        playing=null;
+    }
+
+    private void play(File f) {
+        try {
+            if(Expiry.expired(f)) { refresh(); return; }
+            if(!f.equals(playing)) {
+                stop();
+                player=new MediaPlayer();
+                player.setDataSource(f.getAbsolutePath());
+                player.prepare();
+                playing=f;
+                player.setOnCompletionListener(mp->{ if(mp==player) { stop(); refresh(); } });
+                player.setOnErrorListener((mp,what,extra)->{ stop(); refresh(); return true; });
+            }
+            if(player.isPlaying()) player.pause();
+            else player.start();
+        } catch(Exception ex) {
+            stop();
+            status.setText("Couldn’t play this recording.");
+        }
+        refresh();
+    }
+
+    private void refresh() {
+        library.removeAllViews();
+        File[] files=Expiry.recordings(this);
+        Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
+        for(File f:files) {
+            if(Expiry.expired(f)) {
+                if(f.equals(playing)) stop();
+                f.delete();
+                continue;
+            }
+            gap(library,10);
+            LinearLayout card=group(false);
+            box(card,Color.WHITE,16);
+            card.setPadding(dp(14),dp(8),dp(14),dp(12));
+            String name=f.getName();
+            card.addView(label(name.substring(name.indexOf('-')+1,name.length()-4),17,INK));
+            long seconds=(f.length()-44)/48000;
+            card.addView(label(String.format(Locale.US,"%tb %<te   ·   %d:%02d",new Date(f.lastModified()),seconds/60,seconds%60),13,MUTED));
+            if(f.equals(playing)) {
+                SeekBar seek=new SeekBar(this);
+                seek.setMax(player.getDuration());
+                seek.setProgress(player.getCurrentPosition());
+                seek.setContentDescription("Recording position");
+                seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    public void onStartTrackingTouch(SeekBar bar) {}
+                    public void onProgressChanged(SeekBar bar,int time,boolean user) {}
+                    public void onStopTrackingTouch(SeekBar bar) {
+                        if(f.equals(playing)) player.seekTo(bar.getProgress());
+                    }
+                });
+                seek.postDelayed(new Runnable() {
+                    public void run() {
+                        if(!seek.isAttachedToWindow() || !f.equals(playing)) return;
+                        if(!seek.isPressed()) seek.setProgress(player.getCurrentPosition());
+                        seek.postDelayed(this,500);
+                    }
+                },500);
+                card.addView(seek);
+            }
+            LinearLayout controls=group(true);
+            flex(controls,button(f.equals(playing)&&player.isPlaying()?"Pause":"Play",false,v->play(f)));
+            controls.addView(button("Delete",false,v->new AlertDialog.Builder(this)
+                    .setTitle("Delete this recording?").setNegativeButton("Cancel",null)
+                    .setPositiveButton("Delete",(d,w)->{
+                        if(f.equals(playing)) stop();
+                        if(!f.delete()) status.setText("Couldn’t delete this recording.");
+                        refresh();
+                    }).show()));
+            card.addView(controls);
+            library.addView(card);
+        }
+        if(library.getChildCount()==0) library.addView(label("Your first recording will appear here.",15,MUTED));
+    }
+
+    private final Runnable check=new Runnable() {
+        public void run() {
+            refresh();
+            timer.postDelayed(this,60000);
+        }
+    };
+    protected void onResume() { super.onResume(); check.run(); }
+    protected void onPause() { timer.removeCallbacks(check); super.onPause(); }
+    protected void onDestroy() {
+        stop();
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+}

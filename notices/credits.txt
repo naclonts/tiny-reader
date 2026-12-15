@@ -1,0 +1,14 @@
+KittenML Kitten TTS 2 Nano (Apache 2.0)
+https://huggingface.co/KittenML/kitten-tts-2-nano
+English int8 weights, Otis voice extracted as raw floats, and CMU Misaki
+lexicon converted to token IDs with letter names added for fallback.
+
+PDFBox-Android by Tom Roush (Apache 2.0)
+Based on Apache PDFBox, Copyright The Apache Software Foundation.
+https://github.com/TomRoush/PdfBox-Android
+
+ONNX Runtime by Microsoft (MIT)
+https://github.com/microsoft/onnxruntime
+
+jsoup by Jonathan Hedley (MIT)
+https://jsoup.org/
