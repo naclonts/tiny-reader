@@ -4,9 +4,6 @@ import android.app.*;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
-import android.media.*;
-import android.media.session.MediaSession;
-import android.media.session.PlaybackState;
 import android.os.*;
 import android.text.*;
 import android.text.method.LinkMovementMethod;
@@ -28,18 +25,22 @@ public class Reader extends Activity {
     private Button read, link, pdf, clear;
     private RadioButton nano,mini;
     private boolean miniAvailable;
-    private MediaPlayer player;
-    private File playing;
-    private Playback playback;
     private SharedPreferences bookmarks;
-    private MediaSession session;
-    private AudioFocusRequest focus;
-    private final AudioAttributes speechAudio=new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
-    private final BroadcastReceiver disconnected=new BroadcastReceiver() {
-        public void onReceive(Context context,Intent intent) {
-            if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) setPlaying(false);
+    private PlaybackService service;
+    private boolean bound;
+    private final PlaybackService.Listener playbackListener=message->{
+        if(message!=null) status.setText(message);
+        refresh();
+    };
+    private final ServiceConnection connection=new ServiceConnection() {
+        public void onServiceConnected(ComponentName name,IBinder binder) {
+            service=((PlaybackService.LocalBinder)binder).service();
+            service.attach(playbackListener);
+            refresh();
+        }
+        public void onServiceDisconnected(ComponentName name) {
+            service=null;
+            refresh();
         }
     };
     private Button discard;
@@ -132,7 +133,7 @@ public class Reader extends Activity {
 
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        bookmarks=getSharedPreferences("playback",MODE_PRIVATE);
+        bookmarks=getSharedPreferences(PlaybackService.BOOKMARKS,MODE_PRIVATE);
         getWindow().setStatusBarColor(PAPER);
         getWindow().setNavigationBarColor(PAPER);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -295,7 +296,7 @@ public class Reader extends Activity {
     }
 
     private void record(String text,String source,File previous,Kitten.Model model) {
-        stop();
+        if(service!=null && service.current()!=null) service.stop();
         try {
             Pending job=Pending.create(getFilesDir(),previous,text,source,model);
             GenerationService.launch(this,job);
@@ -340,168 +341,17 @@ public class Reader extends Activity {
         }
     }
 
-    private void startSession() {
-        session=new MediaSession(this,"Tiny Reader");
-        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
-        session.setPlaybackToLocal(speechAudio);
-        // Keep the passage and filename off lock screens and paired displays.
-        session.setMetadata(new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE,"Tiny Reader")
-                .putLong(MediaMetadata.METADATA_KEY_DURATION,player.getDuration()).build());
-        session.setCallback(new MediaSession.Callback() {
-            public void onPlay() { setPlaying(true); }
-            public void onPause() { setPlaying(false); }
-            public void onStop() { stop(); refresh(); }
-            public void onSeekTo(long position) { seek(position); }
-            public void onRewind() { skip(-Playback.STEP_MS); }
-            public void onFastForward() { skip(Playback.STEP_MS); }
-        },timer);
-        player.setOnSeekCompleteListener(mp->{
-            if(mp!=player) return;
-            playback.seekComplete();
-            publishState();
-        });
-    }
+    private Playback playback() { return service==null ? null : service.current(); }
 
-    // Android maps headset toggle keys to onPlay/onPause using this state.
-    private void publishState() {
-        boolean active=player.isPlaying();
-        session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_PLAY |
-                        PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO |
-                        PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD)
-                .setState(active ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        playback.position(),active ? 1f : 0f).build());
-    }
-
-    private void seek(long position) {
-        if(playback!=null) playback.seek(position);
-    }
-
-    private void skip(int delta) {
-        if(playback!=null) playback.skip(delta);
-    }
-
-    private void bookmark(String key,int ms) {
-        if(ms>0) bookmarks.edit().putInt(key,ms).apply();
-        else bookmarks.edit().remove(key).apply();
-    }
-
-    private void savePosition() {
-        if(playback==null) return;
-        try { playback.save(); }
-        catch(IllegalStateException ignored) { /* Keep the last checkpoint on media errors. */ }
-    }
-
-    private final Runnable checkpoint=new Runnable() {
-        public void run() {
-            savePosition();
-            timer.postDelayed(this,5000);
+    private void play(File file) {
+        if(service!=null && file.equals(service.audio())) {
+            service.setPlaying(!service.isPlaying());
+            return;
         }
-    };
-
-    private void releasePlayer() {
-        timer.removeCallbacks(checkpoint);
-        playback=null;
-        if(session!=null) {
-            session.setCallback(null);
-            session.setActive(false);
-            session.release();
-            session=null;
-        }
-        if(player!=null) player.release();
-        player=null;
-        playing=null;
-        abandonFocus();
-    }
-
-    private void abandonFocus() {
-        if(focus==null) return;
-        getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
-        focus=null;
-        unregisterReceiver(disconnected);
-    }
-
-    private boolean requestFocus() {
-        MediaPlayer current=player;
-        AudioFocusRequest request=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(speechAudio).setWillPauseWhenDucked(true)
-                .setOnAudioFocusChangeListener(change->{
-                    if(current==player && change<0) setPlaying(false);
-                },timer).build();
-        if(getSystemService(AudioManager.class).requestAudioFocus(request)
-                !=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false;
-        registerReceiver(disconnected,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
-        focus=request;
-        return true;
-    }
-
-    private void stop() {
-        savePosition();
-        releasePlayer();
-    }
-
-    private void setPlaying(boolean shouldPlay) {
-        if(player==null) return;
         try {
-            if(Library.expired(playing)) stop();
-            else if(shouldPlay!=player.isPlaying()) {
-                if(shouldPlay) {
-                    if(!requestFocus()) {
-                        status.setText("Audio is busy. Try playing again.");
-                        refresh();
-                        return;
-                    }
-                    player.start();
-                    timer.postDelayed(checkpoint,5000);
-                } else {
-                    player.pause();
-                    timer.removeCallbacks(checkpoint);
-                    savePosition();
-                    abandonFocus();
-                }
-                publishState();
-                session.setActive(true); // Stay available for headset resume while paused.
-            }
-        } catch(IllegalStateException ex) {
-            stop();
-            status.setText("Couldn’t play this recording.");
-        }
-        refresh();
-    }
-
-    private void play(File f) {
-        try {
-            if(Library.expired(f)) { refresh(); return; }
-            if(!f.equals(playing)) {
-                stop();
-                player=new MediaPlayer();
-                player.setAudioAttributes(speechAudio);
-                player.setDataSource(f.getAbsolutePath());
-                player.prepare();
-                playing=f;
-                String key=Playback.key(f);
-                MediaPlayer current=player;
-                playback=new Playback(player.getDuration(),current::getCurrentPosition,
-                        ms->current.seekTo(ms,MediaPlayer.SEEK_CLOSEST),ms->bookmark(key,ms));
-                player.setOnCompletionListener(mp->{
-                    if(mp!=player) return;
-                    bookmark(key,0);
-                    releasePlayer();
-                    refresh();
-                });
-                player.setOnErrorListener((mp,what,extra)->{
-                    if(mp==player) { releasePlayer(); refresh(); }
-                    return true;
-                });
-                startSession();
-                playback.restore(bookmarks.getInt(key,0));
-            }
-            setPlaying(!player.isPlaying());
-        } catch(Exception ex) {
-            stop();
-            status.setText("Couldn’t play this recording.");
-            refresh();
+            PlaybackService.open(this,file);
+        } catch(RuntimeException e) {
+            status.setText("Couldn’t start playback. Try again.");
         }
     }
 
@@ -555,9 +405,9 @@ public class Reader extends Activity {
     }
 
     private void addTransport(LinearLayout card) {
-        Playback active=playback;
+        Playback active=playback();
         SeekBar bar=new SeekBar(this);
-        bar.setMax(player.getDuration());
+        bar.setMax(active.duration);
         bar.setContentDescription("Recording position");
         bar.setMinimumHeight(dp(48));
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(INK));
@@ -572,19 +422,19 @@ public class Reader extends Activity {
             public void onStartTrackingTouch(SeekBar view) { dragging=true; }
             public void onProgressChanged(SeekBar view,int ms,boolean user) {
                 elapsed.setText(Playback.time(ms)+" / "+total);
-                if(user && !dragging && playback==active) seek(ms);
+                if(user && !dragging && playback()==active) active.seek(ms);
             }
             public void onStopTrackingTouch(SeekBar view) {
                 dragging=false;
-                if(playback==active) seek(view.getProgress());
+                if(playback()==active) active.seek(view.getProgress());
             }
         });
         Button back=button("−15 s",false,v->{
-            if(playback==active) { skip(-Playback.STEP_MS); bar.setProgress(active.position()); }
+            if(playback()==active) { active.skip(-Playback.STEP_MS); bar.setProgress(active.position()); }
         });
         back.setContentDescription("Rewind 15 seconds");
         Button ahead=button("+15 s",false,v->{
-            if(playback==active) { skip(Playback.STEP_MS); bar.setProgress(active.position()); }
+            if(playback()==active) { active.skip(Playback.STEP_MS); bar.setProgress(active.position()); }
         });
         ahead.setContentDescription("Skip forward 15 seconds");
         row.addView(back);
@@ -597,7 +447,7 @@ public class Reader extends Activity {
         elapsed.setText(Playback.time(position)+" / "+total);
         bar.postDelayed(new Runnable() {
             public void run() {
-                if(!bar.isAttachedToWindow() || active!=playback) return;
+                if(!bar.isAttachedToWindow() || active!=playback()) return;
                 if(!bar.isPressed()) bar.setProgress(active.position());
                 bar.postDelayed(this,500);
             }
@@ -608,7 +458,11 @@ public class Reader extends Activity {
         library.removeAllViews();
         regenerationButton=null;
         File[] files=Library.scan(getFilesDir());
-        if(playing!=null && (!playing.exists() || Library.expired(playing))) releasePlayer();
+        File playing=service==null ? null : service.audio();
+        if(playing!=null && (!playing.exists() || Library.expired(playing))) {
+            service.stop(); // The listener rebuilds the library after release.
+            return;
+        }
         Set<String> stale=new HashSet<>(bookmarks.getAll().keySet());
         Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
         for(File entry:files) {
@@ -633,7 +487,7 @@ public class Reader extends Activity {
             boolean pending=entry.equals(regenerating);
             if(available) {
                 int saved=bookmarks.getInt(key,0);
-                String title=f.equals(playing) ? (player.isPlaying()?"Pause":"Play")
+                String title=f.equals(playing) ? (service.isPlaying()?"Pause":"Play")
                         : saved>0 ? "Resume · "+Playback.time(saved) : "Play";
                 flex(controls,button(title,false,v->play(f)));
             } else if(pending) {
@@ -650,7 +504,7 @@ public class Reader extends Activity {
             if(!pending) controls.addView(button("Delete",false,v->new AlertDialog.Builder(this)
                     .setTitle("Delete entry and audio?").setNegativeButton("Cancel",null)
                     .setPositiveButton("Delete",(d,w)->{
-                        if(f.equals(playing)) stop();
+                        if(service!=null && f.equals(service.audio())) service.stop();
                         if(!Library.delete(entry)) status.setText("Couldn’t delete this entry.");
                         refresh();
                     }).show()));
@@ -671,6 +525,19 @@ public class Reader extends Activity {
             timer.postDelayed(this,60000);
         }
     };
+    @Override protected void onStart() {
+        super.onStart();
+        bound=bindService(new Intent(this,PlaybackService.class),connection,BIND_AUTO_CREATE);
+    }
+
+    @Override protected void onStop() {
+        if(service!=null) service.detach(playbackListener);
+        service=null;
+        if(bound) unbindService(connection);
+        bound=false;
+        super.onStop();
+    }
+
     protected void onResume() {
         super.onResume();
         GenerationService.listener=this::syncGeneration;
@@ -687,13 +554,12 @@ public class Reader extends Activity {
     }
 
     protected void onPause() {
-        savePosition();
+        if(service!=null) service.savePosition();
         GenerationService.listener=null;
         timer.removeCallbacks(check);
         super.onPause();
     }
     protected void onDestroy() {
-        stop();
         worker.shutdownNow();
         super.onDestroy();
     }

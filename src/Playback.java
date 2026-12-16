@@ -8,7 +8,7 @@ import java.util.function.IntSupplier;
 /** One player, with its own seek queue and persistent bookmark. */
 final class Playback {
     static final int STEP_MS=15_000;
-    private final int duration;
+    final int duration;
     private final IntSupplier current;
     private final IntConsumer seekPlayer,store;
     private int inFlight=-1, target=-1;
