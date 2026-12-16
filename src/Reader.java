@@ -212,7 +212,7 @@ public class Reader extends Activity {
             try {
                 temp=File.createTempFile("speech",".part",getCacheDir());
                 try(Speech engine=new Kitten(getAssets()::open)) {
-                    Wav.generate(engine,Numbers.expand(text),temp,
+                    Wav.generate(engine,text,temp,
                         p->{
                             if(cancel) throw new CancellationException();
                             runOnUiThread(()->status.setText("Recording with Otis · "+p+"%"));
@@ -353,6 +353,34 @@ public class Reader extends Activity {
         }
     }
 
+    private void showDetails(File file) {
+        if(Expiry.expired(file)) { refresh(); return; }
+        try {
+            Wav.Details details=Wav.details(file);
+            LinearLayout content=group(false);
+            content.setPadding(dp(24),dp(8),dp(24),dp(16));
+            content.addView(label(details.model,16,INK));
+            content.addView(label("Voice · "+details.voice,16,MUTED));
+            gap(content,12);
+            TextView heading=label("Transcript",19,INK);
+            heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
+            content.addView(heading);
+            String text=details.transcript;
+            if(text==null) text="This recording was made before Tiny Reader saved transcripts.";
+            TextView transcript=label(text,16,INK);
+            transcript.setTextIsSelectable(true);
+            transcript.setLineSpacing(dp(3),1f);
+            content.addView(transcript);
+            ScrollView scroll=new ScrollView(this);
+            scroll.setBackgroundColor(PAPER);
+            scroll.addView(content);
+            new AlertDialog.Builder(this).setTitle("Recording details").setView(scroll)
+                    .setPositiveButton("Close",null).show();
+        } catch(IOException e) {
+            Toast.makeText(this,"Couldn’t load recording details.",Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void refresh() {
         library.removeAllViews();
         File[] files=Expiry.recordings(this);
@@ -369,8 +397,12 @@ public class Reader extends Activity {
             card.setPadding(dp(14),dp(8),dp(14),dp(12));
             String name=f.getName();
             card.addView(label(name.substring(name.indexOf('-')+1,name.length()-4),17,INK));
-            long seconds=(f.length()-44)/48000;
-            card.addView(label(String.format(Locale.US,"%tb %<te   ·   %d:%02d",new Date(f.lastModified()),seconds/60,seconds%60),13,MUTED));
+            card.setOnClickListener(v->showDetails(f));
+            long seconds=Wav.seconds(f);
+            LinearLayout info=group(true);
+            flex(info,label(String.format(Locale.US,"%tb %<te   ·   %d:%02d",new Date(f.lastModified()),seconds/60,seconds%60),13,MUTED));
+            info.addView(label("Details  ›",14,INK));
+            card.addView(info);
             if(f.equals(playing)) {
                 SeekBar seek=new SeekBar(this);
                 seek.setMax(player.getDuration());

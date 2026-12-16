@@ -9,7 +9,7 @@ import java.util.regex.*;
 
 final class Kitten implements Speech {
     interface Assets { InputStream open(String name) throws IOException; }
-    private final Map<String,byte[]> words = new HashMap<>(180000);
+    private final Map<String,byte[]> words = new HashMap<>(340000);
     private final FloatBuffer styles;
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession session;
@@ -41,12 +41,16 @@ final class Kitten implements Speech {
         }
     }
 
+    public String model() { return "Kitten TTS 2 Nano · INT8"; }
+    public String voice() { return "Otis"; }
     public int sampleRate() { return 24000; }
     public void close() throws OrtException { session.close(); }
 
     public void speak(String text, Sink sink) throws Exception {
         String normalized = java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFD)
                 .replaceAll("\\p{M}","").replace('’','\'').toLowerCase(Locale.US);
+        normalized = normalized.replace("ø","o").replace("ł","l").replace("ß","ss")
+                .replace("æ","ae").replace("œ","oe").replace("đ","d");
         Matcher match = Pattern.compile("[a-z]+(?:'[a-z]+)*|[;:,.!?]").matcher(normalized);
         List<Long> ids = new ArrayList<>();
         boolean first = true;

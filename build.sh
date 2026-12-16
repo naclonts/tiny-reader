@@ -8,6 +8,7 @@ if [[ "${1:-}" == --test ]]; then
     mkdir -p build/test
     javac -encoding UTF-8 -cp 'build/cache/*' -d build/test src/{Speech,Kitten,Clean,Numbers}.java test/*.java
     java -cp 'build/test:build/cache/*' app.tinyreader.Cleanup
+    java -cp "build/test:build/cache/*" app.tinyreader.Recording
     java -cp 'build/test:build/cache/*' app.tinyreader.Smoke
 fi
 cp -r notices build/assets/

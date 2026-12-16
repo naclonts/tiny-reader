@@ -12,3 +12,7 @@ https://github.com/microsoft/onnxruntime
 
 jsoup by Jonathan Hedley (MIT)
 https://jsoup.org/
+
+Misaki 0.9.4 by hexgrad (Apache 2.0)
+https://github.com/hexgrad/misaki
+English lexicon entries filtered, lowercased and encoded as Kitten phoneme IDs.

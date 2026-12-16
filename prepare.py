@@ -1,11 +1,13 @@
-import json, zipfile, hashlib, subprocess, sys
+import re, json, zipfile, hashlib, subprocess, sys
 from pathlib import Path
 cache = Path("build/cache")
 cache.mkdir(parents=True, exist_ok=True)
 hf = "https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/"
 maven = "https://repo.maven.apache.org/maven2/"
 ort = maven + "com/microsoft/onnxruntime/"
+lexicon = "misaki-0.9.4-py3-none-any.whl"
 urls = {
+    lexicon: "https://files.pythonhosted.org/packages/82/ec/0ee4110ddb54278b8f21c40a140370ae8f687036c4edf578316602697c56/" + lexicon,
     "dict.json": hf + "g2p/cmu_misaki_us.json",
     "jsoup.jar": maven + "org/jsoup/jsoup/1.18.3/jsoup-1.18.3.jar",
     "pdf.aar": maven + "com/tom-roush/pdfbox-android/2.0.27.0/pdfbox-android-2.0.27.0.aar",
@@ -31,8 +33,17 @@ voice = zipfile.ZipFile(cache/"voices_en.npz").read("otis.npy")
 assert len(voice)==128+510*256*4
 (assets/"otis.bin").write_bytes(voice[128:])
 vocab = json.loads((cache/"vocab.json").read_text())
+words = json.loads((cache/"dict.json").read_text())
+with zipfile.ZipFile(cache/lexicon) as z:
+    for tier in ("gold", "silver"):
+        extra = json.loads(z.read("misaki/data/us_"+tier+".json"))
+        for word, phones in extra.items():
+            key = word.lower()
+            if (key not in words and re.fullmatch("[a-z]+(?:'[a-z]+)*", key)
+                    and isinstance(phones, str) and phones and all(p in vocab for p in phones)):
+                words[key] = phones
 with (assets/"words.bin").open("wb") as f:
-    for word, phones in json.loads((cache/"dict.json").read_text()).items():
+    for word, phones in words.items():
         key = word.encode()
         ids = bytes(vocab[p] for p in phones if p in vocab)
         if key and ids:
