@@ -2,6 +2,9 @@ package app.tinyreader;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.AssetFileDescriptor;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.media.*;
@@ -26,6 +29,7 @@ public class Reader extends Activity {
     private String editorSource=Wav.PASTED;
     private TextView status;
     private Button read, link, pdf, clear;
+    private RadioButton nano,mini;
     private MediaPlayer player;
     private File playing;
     private MediaSession session;
@@ -88,6 +92,37 @@ public class Reader extends Activity {
     }
     private void gap(LinearLayout parent,int height) { parent.addView(new Space(this),-1,dp(height)); }
 
+    private RadioButton modelOption(String name) {
+        RadioButton option=new RadioButton(this);
+        option.setId(View.generateViewId());
+        option.setText(name);
+        option.setTextSize(15);
+        option.setTextColor(INK);
+        option.setMinHeight(dp(48));
+        option.setButtonTintList(android.content.res.ColorStateList.valueOf(INK));
+        option.setLayoutParams(new RadioGroup.LayoutParams(0,-2,1));
+        return option;
+    }
+
+    private RadioGroup modelPicker() {
+        RadioGroup options=new RadioGroup(this);
+        options.setOrientation(LinearLayout.HORIZONTAL);
+        box(options,PALE,16);
+        options.setPadding(dp(6),0,dp(6),0);
+        nano=modelOption("Nano · 17M");
+        mini=modelOption("Mini · 82M");
+        options.addView(nano);
+        options.addView(mini);
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        boolean useMini=Kitten.Model.MINI.name().equals(prefs.getString("model",""));
+        options.check((useMini?mini:nano).getId());
+        options.setOnCheckedChangeListener((group,id)->{
+            Kitten.Model choice=id==mini.getId() ? Kitten.Model.MINI : Kitten.Model.NANO;
+            prefs.edit().putString("model",choice.name()).apply();
+        });
+        return options;
+    }
+
     public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(PAPER);
@@ -101,7 +136,9 @@ public class Reader extends Activity {
         TextView title=label("Tiny Reader",36,INK);
         title.setTypeface(Typeface.SERIF,Typeface.BOLD);
         body.addView(title);
-        body.addView(label("Otis    /    English    ·    Kitten 2 Nano",14,MUTED));
+        body.addView(label("Otis    /    English    ·    Kitten TTS 2",14,MUTED));
+        gap(body,8);
+        body.addView(modelPicker());
         gap(body,18);
         LinearLayout actions=group(true);
         link=button("Fetch link",false,v->askLink());
@@ -178,7 +215,7 @@ public class Reader extends Activity {
             generating=false;
             regenerating=null;
         }
-        for(View v:new View[]{editor,link,pdf,clear,read}) {
+        for(View v:new View[]{editor,link,pdf,clear,read,nano,mini}) {
             v.setEnabled(!value);
             v.setAlpha(value?0.65f:1f);
         }
@@ -221,7 +258,7 @@ public class Reader extends Activity {
         if(text.isEmpty()) { status.setText("Paste text or import a document first."); return; }
         if(text.matches("https?://\\S+")) { askLink(); return; }
         if(text.length()>50000) { status.setText("Read up to 50,000 characters at a time."); return; }
-        record(text,editorSource,null);
+        record(text,editorSource,null,mini.isChecked()?Kitten.Model.MINI:Kitten.Model.NANO);
     }
 
     private void regenerate(File entry) {
@@ -229,31 +266,41 @@ public class Reader extends Activity {
         try {
             Wav.Details details=Library.details(entry);
             if(details.transcript==null) return;
-            record(details.transcript,details.source,entry);
+            record(details.transcript,details.source,entry,Kitten.Model.forRecording(details.model));
+        } catch(IllegalArgumentException e) {
+            Toast.makeText(this,"This recording’s model is unavailable.",Toast.LENGTH_SHORT).show();
         } catch(IOException e) {
             Toast.makeText(this,"Couldn’t load transcript.",Toast.LENGTH_SHORT).show();
         }
     }
 
-    private void record(String text,String source,File previous) {
+    // Uncompressed APK assets can be mapped directly, avoiding an 83 MB Java heap allocation.
+    private ByteBuffer mapWeights(Kitten.Model model) throws IOException {
+        try(AssetFileDescriptor fd=getAssets().openFd(model.weights);
+            FileInputStream stream=new FileInputStream(fd.getFileDescriptor())) {
+            return stream.getChannel().map(FileChannel.MapMode.READ_ONLY,fd.getStartOffset(),fd.getLength());
+        }
+    }
+
+    private void record(String text,String source,File previous,Kitten.Model model) {
         stop();
         cancel=false;
         generating=true;
         regenerating=previous;
         progress=0;
-        setBusy(true,"Loading Otis…");
+        setBusy(true,"Loading Kitten "+model.label+"…");
         worker.execute(()->{
             File temp=null;
             try {
                 temp=File.createTempFile("speech",".part",getCacheDir());
                 long duration;
                 Wav.Details details;
-                try(Speech engine=new Kitten(getAssets()::open)) {
+                try(Speech engine=new Kitten(getAssets()::open,model,mapWeights(model))) {
                     details=new Wav.Details(engine.model(),engine.voice(),source,text);
                     duration=Aac.generate(engine,text,temp,()->cancel,p->runOnUiThread(()->{
                         if(cancel) return;
                         progress=p;
-                        status.setText("Recording with Otis · "+p+"%");
+                        status.setText("Otis · "+model.label+" · "+p+"%");
                         if(regenerationButton!=null) regenerationButton.setText("Cancel · "+p+"%");
                     }));
                 }

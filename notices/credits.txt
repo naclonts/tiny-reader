@@ -1,5 +1,6 @@
-KittenML Kitten TTS 2 Nano (Apache 2.0)
+KittenML Kitten TTS 2 Nano and Mini (Apache 2.0)
 https://huggingface.co/KittenML/kitten-tts-2-nano
+https://huggingface.co/KittenML/kitten-tts-2-mini
 English int8 weights, Otis voice extracted as raw floats, and CMU Misaki
 lexicon converted to token IDs with letter names added for fallback.
 

@@ -18,7 +18,7 @@ out=$(mktemp -d "$PWD/apk.XXXXXX")
 mkdir -p "$out/classes" "$out/dex" "$out/lib"
 cp -r ort/jni/{arm64-v8a,x86_64} "$out/lib/"
 aapt2 compile --dir ../res -o "$out/res.zip"
-aapt2 link -I "$ANDROID_JAR" -A assets -A pdf/assets --manifest ../AndroidManifest.xml -o "$out/base.apk" "$out/res.zip"
+aapt2 link -0 onnx -I "$ANDROID_JAR" -A assets -A pdf/assets --manifest ../AndroidManifest.xml -o "$out/base.apk" "$out/res.zip"
 javac -encoding UTF-8 --release 8 -cp "$ANDROID_JAR:ort/classes.jar:pdf/classes.jar:cache/jsoup.jar" -d "$out/classes" ../src/*.java
 jar cf "$out/app.jar" -C "$out/classes" .
 d8 --min-api 26 --lib "$ANDROID_JAR" --output "$out/dex" "$out/app.jar" ort/classes.jar pdf/classes.jar cache/jsoup.jar

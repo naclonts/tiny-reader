@@ -8,13 +8,32 @@ import java.util.*;
 import java.util.regex.*;
 
 final class Kitten implements Speech {
+    enum Model {
+        NANO("Nano","nano.onnx","otis.bin"),
+        MINI("Mini","mini.onnx","mini_otis.bin");
+
+        final String label,weights,styles;
+        Model(String label,String weights,String styles) {
+            this.label=label;
+            this.weights=weights;
+            this.styles=styles;
+        }
+        String description() { return "Kitten TTS 2 "+label+" · INT8"; }
+        static Model forRecording(String description) {
+            for(Model model:values()) if(model.description().equals(description)) return model;
+            throw new IllegalArgumentException("Unsupported recording model");
+        }
+    }
+
+    private final Model model;
     interface Assets { InputStream open(String name) throws IOException; }
     private final Map<String,byte[]> words = new HashMap<>(340000);
     private final FloatBuffer styles;
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession session;
 
-    Kitten(Assets assets) throws Exception {
+    Kitten(Assets assets,Model model,ByteBuffer weights) throws Exception {
+        this.model=model;
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(assets.open("words.bin")))) {
             int n;
             while ((n=in.read()) != -1) {
@@ -24,12 +43,12 @@ final class Kitten implements Speech {
                 words.put(new String(key,StandardCharsets.UTF_8),value);
             }
         }
-        styles = ByteBuffer.wrap(read(assets,"otis.bin")).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+        styles = ByteBuffer.wrap(read(assets,model.styles)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
             options.setIntraOpNumThreads(2);
             options.setMemoryPatternOptimization(false);
             options.setCPUArenaAllocator(false);
-            session = env.createSession(read(assets,"nano.onnx"),options);
+            session = env.createSession(weights,options);
         }
     }
 
@@ -41,7 +60,7 @@ final class Kitten implements Speech {
         }
     }
 
-    public String model() { return "Kitten TTS 2 Nano · INT8"; }
+    public String model() { return model.description(); }
     public String voice() { return "Otis"; }
     public int sampleRate() { return 24000; }
     public void close() throws OrtException { session.close(); }

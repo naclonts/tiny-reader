@@ -1,12 +1,16 @@
-import re, json, zipfile, hashlib, subprocess, sys
+import re, shutil, json, zipfile, hashlib, subprocess, sys
 from pathlib import Path
 cache = Path("build/cache")
 cache.mkdir(parents=True, exist_ok=True)
 hf = "https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/"
+mini = "https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/8e89ae2a718ee4bb893c67d67657e520e6112faf/"
 maven = "https://repo.maven.apache.org/maven2/"
 ort = maven + "com/microsoft/onnxruntime/"
 lexicon = "misaki-0.9.4-py3-none-any.whl"
 urls = {
+    "kitten_tts_2_mini.onnx": mini + "kitten_tts_2_mini.onnx",
+    "mini_voices_en.npz": mini + "voices_en.npz",
+    "mini_vocab.json": mini + "vocab.json",
     lexicon: "https://files.pythonhosted.org/packages/82/ec/0ee4110ddb54278b8f21c40a140370ae8f687036c4edf578316602697c56/" + lexicon,
     "dict.json": hf + "g2p/cmu_misaki_us.json",
     "jsoup.jar": maven + "org/jsoup/jsoup/1.18.3/jsoup-1.18.3.jar",
@@ -28,11 +32,19 @@ for line in Path("checksums").read_text().splitlines():
         zipfile.ZipFile(path).extractall("build/"+path.stem)
 assets = Path("build/assets")
 assets.mkdir(exist_ok=True)
-(assets/"nano.onnx").write_bytes((cache/"kitten_tts_2_nano_en.onnx").read_bytes())
-voice = zipfile.ZipFile(cache/"voices_en.npz").read("otis.npy")
-assert len(voice)==128+510*256*4
-(assets/"otis.bin").write_bytes(voice[128:])
 vocab = json.loads((cache/"vocab.json").read_text())
+mini_vocab = json.loads((cache/"mini_vocab.json").read_text())
+# The shared English dictionary only emits IDs from Nano's vocabulary.
+assert vocab.items() <= mini_vocab.items()
+for model, weights, voices, output in [
+    ("nano", "kitten_tts_2_nano_en.onnx", "voices_en.npz", "otis.bin"),
+    ("mini", "kitten_tts_2_mini.onnx", "mini_voices_en.npz", "mini_otis.bin"),
+]:
+    shutil.copyfile(cache/weights, assets/(model+".onnx"))
+    with zipfile.ZipFile(cache/voices) as archive:
+        voice = archive.read("otis.npy")
+    assert len(voice)==128+510*256*4
+    (assets/output).write_bytes(voice[128:])
 words = json.loads((cache/"dict.json").read_text())
 with zipfile.ZipFile(cache/lexicon) as z:
     for tier in ("gold", "silver"):
