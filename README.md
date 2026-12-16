@@ -2,7 +2,7 @@
 
 Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitten TTS 2 Nano runs offline using the Otis voice. Only fetching a link needs internet access.
 
-Recordings stay on your device for one year. Tap one to see its source, transcript, file size, model, and voice.
+Audio is saved as 48 kbps AAC and removed after 30 days. Entries stay until you delete them. Tap **Regenerate** to recreate audio offline from a saved transcript.
 
 <img src="docs/tiny-reader.png" alt="Tiny Reader editor and saved recording with a Details link" width="320">
 

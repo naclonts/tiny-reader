@@ -40,6 +40,9 @@ public class Reader extends Activity {
     };
     private volatile boolean cancel;
     private boolean generating;
+    private File regenerating;
+    private Button regenerationButton;
+    private int progress;
     private final Handler timer=new Handler(Looper.getMainLooper());
 
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -142,7 +145,6 @@ public class Reader extends Activity {
         TextView heading=label("Recordings",24,INK);
         heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
         body.addView(heading);
-        body.addView(label("Saved on this device for one year",14,MUTED));
         library=group(false);
         body.addView(library);
         setContentView(scroll);
@@ -172,7 +174,10 @@ public class Reader extends Activity {
     }
 
     private void setBusy(boolean value,String message) {
-        if(!value) generating=false;
+        if(!value) {
+            generating=false;
+            regenerating=null;
+        }
         for(View v:new View[]{editor,link,pdf,clear,read}) {
             v.setEnabled(!value);
             v.setAlpha(value?0.65f:1f);
@@ -182,6 +187,7 @@ public class Reader extends Activity {
         if(value) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status.setText(message);
+        refresh();
     }
 
     private void importText(Callable<Imports> source) {
@@ -215,38 +221,56 @@ public class Reader extends Activity {
         if(text.isEmpty()) { status.setText("Paste text or import a document first."); return; }
         if(text.matches("https?://\\S+")) { askLink(); return; }
         if(text.length()>50000) { status.setText("Read up to 50,000 characters at a time."); return; }
+        record(text,editorSource,null);
+    }
+
+    private void regenerate(File entry) {
+        if(!editor.isEnabled()) return;
+        try {
+            Wav.Details details=Library.details(entry);
+            if(details.transcript==null) return;
+            record(details.transcript,details.source,entry);
+        } catch(IOException e) {
+            Toast.makeText(this,"Couldn’t load transcript.",Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void record(String text,String source,File previous) {
         stop();
-        refresh();
-        String source=editorSource;
         cancel=false;
         generating=true;
+        regenerating=previous;
+        progress=0;
         setBusy(true,"Loading Otis…");
         worker.execute(()->{
             File temp=null;
             try {
                 temp=File.createTempFile("speech",".part",getCacheDir());
+                long duration;
+                Wav.Details details;
                 try(Speech engine=new Kitten(getAssets()::open)) {
-                    Wav.generate(engine,text,source,temp,
-                        p->{
-                            if(cancel) throw new CancellationException();
-                            runOnUiThread(()->status.setText("Recording with Otis · "+p+"%"));
-                        });
+                    details=new Wav.Details(engine.model(),engine.voice(),source,text);
+                    duration=Aac.generate(engine,text,temp,()->cancel,p->runOnUiThread(()->{
+                        if(cancel) return;
+                        progress=p;
+                        status.setText("Recording with Otis · "+p+"%");
+                        if(regenerationButton!=null) regenerationButton.setText("Cancel · "+p+"%");
+                    }));
                 }
-                if(cancel) throw new CancellationException();
-                String title=text.replaceAll("[^\\p{L}\\p{N} ]+"," ").replaceAll(" +"," ").trim();
-                if(title.isEmpty()) title="Recording";
-                File file=new File(getFilesDir(),System.currentTimeMillis()+"-"+title.substring(0,Math.min(46,title.length())).trim()+".wav");
-                if(!temp.renameTo(file)) throw new IOException();
+                if(cancel || Thread.currentThread().isInterrupted()) throw new CancellationException();
+                File file=Library.publish(getFilesDir(),previous,temp,duration,details);
                 runOnUiThread(()->{
                     if(isDestroyed()) return;
                     setBusy(false,"Saved to Recordings.");
                     if(hasWindowFocus()) play(file);
-                    else refresh();
                 });
             } catch(CancellationException ex) {
                 runOnUiThread(()->setBusy(false,"Recording cancelled."));
             } catch(Exception ex) {
-                runOnUiThread(()->setBusy(false,"Couldn’t record. Check storage and try a shorter English passage."));
+                runOnUiThread(()->{
+                    setBusy(false,"Couldn’t record. Check storage and try again.");
+                    Toast.makeText(this,"Couldn’t save audio.",Toast.LENGTH_SHORT).show();
+                });
             } finally { if(temp!=null) temp.delete(); }
         });
     }
@@ -319,7 +343,7 @@ public class Reader extends Activity {
     private void setPlaying(boolean shouldPlay) {
         if(player==null) return;
         try {
-            if(Expiry.expired(playing)) stop();
+            if(Library.expired(playing)) stop();
             else if(shouldPlay!=player.isPlaying()) {
                 if(shouldPlay) {
                     if(!requestFocus()) {
@@ -344,7 +368,7 @@ public class Reader extends Activity {
 
     private void play(File f) {
         try {
-            if(Expiry.expired(f)) { refresh(); return; }
+            if(Library.expired(f)) { refresh(); return; }
             if(!f.equals(playing)) {
                 stop();
                 player=new MediaPlayer();
@@ -368,14 +392,18 @@ public class Reader extends Activity {
     }
 
     private void showDetails(File file) {
-        if(Expiry.expired(file)) { refresh(); return; }
         try {
-            Wav.Details details=Wav.details(file);
+            Wav.Details details=Library.details(file);
+            File audio=Library.audio(file);
             LinearLayout content=group(false);
             content.setPadding(dp(24),dp(8),dp(24),dp(16));
             content.addView(label(details.model,16,INK));
             content.addView(label("Voice · "+details.voice,16,MUTED));
-            content.addView(label("File size · "+android.text.format.Formatter.formatFileSize(this,file.length()),16,MUTED));
+            if(audio.exists()) {
+                String format=Library.legacy(file) ? "WAV" : "AAC · M4A";
+                content.addView(label("File size · "+android.text.format.Formatter.formatFileSize(this,audio.length())+
+                        " · "+format,16,MUTED));
+            } else content.addView(label("Audio removed",16,MUTED));
             gap(content,12);
             TextView origin=label("Source",19,INK);
             origin.setTypeface(Typeface.SERIF,Typeface.BOLD);
@@ -402,8 +430,11 @@ public class Reader extends Activity {
             ScrollView scroll=new ScrollView(this);
             scroll.setBackgroundColor(PAPER);
             scroll.addView(content);
-            new AlertDialog.Builder(this).setTitle("Recording details").setView(scroll)
-                    .setPositiveButton("Close",null).show();
+            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Recording details").setView(scroll)
+                    .setPositiveButton("Close",null);
+            if(!audio.exists() && details.transcript!=null && editor.isEnabled())
+                dialog.setNeutralButton("Regenerate",(d,w)->regenerate(file));
+            dialog.show();
         } catch(IOException e) {
             Toast.makeText(this,"Couldn’t load recording details.",Toast.LENGTH_SHORT).show();
         }
@@ -411,24 +442,23 @@ public class Reader extends Activity {
 
     private void refresh() {
         library.removeAllViews();
-        File[] files=Expiry.recordings(this);
+        regenerationButton=null;
+        File[] files=Library.scan(getFilesDir());
+        if(playing!=null && (!playing.exists() || Library.expired(playing))) stop();
         Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
-        for(File f:files) {
-            if(Expiry.expired(f)) {
-                if(f.equals(playing)) stop();
-                f.delete();
-                continue;
-            }
+        for(File entry:files) {
+            File f=Library.audio(entry);
+            boolean available=f.exists() && !Library.expired(f);
             gap(library,10);
             LinearLayout card=group(false);
             box(card,Color.WHITE,16);
             card.setPadding(dp(14),dp(8),dp(14),dp(12));
-            String name=f.getName();
-            card.addView(label(name.substring(name.indexOf('-')+1,name.length()-4),17,INK));
-            card.setOnClickListener(v->showDetails(f));
-            long seconds=Wav.seconds(f);
+            String name=entry.getName();
+            card.addView(label(name.substring(name.indexOf('-')+1,name.lastIndexOf('.')),17,INK));
+            card.setOnClickListener(v->showDetails(entry));
+            long seconds=Library.seconds(entry);
             LinearLayout info=group(true);
-            flex(info,label(String.format(Locale.US,"%tb %<te   ·   %d:%02d",new Date(f.lastModified()),seconds/60,seconds%60),13,MUTED));
+            flex(info,label(String.format(Locale.US,"%tb %<te   ·   %d:%02d",new Date(entry.lastModified()),seconds/60,seconds%60),13,MUTED));
             info.addView(label("Details  ›",14,INK));
             card.addView(info);
             if(f.equals(playing)) {
@@ -453,12 +483,25 @@ public class Reader extends Activity {
                 card.addView(seek);
             }
             LinearLayout controls=group(true);
-            flex(controls,button(f.equals(playing)&&player.isPlaying()?"Pause":"Play",false,v->play(f)));
-            controls.addView(button("Delete",false,v->new AlertDialog.Builder(this)
-                    .setTitle("Delete this recording?").setNegativeButton("Cancel",null)
+            boolean pending=entry.equals(regenerating);
+            if(available) {
+                flex(controls,button(f.equals(playing)&&player.isPlaying()?"Pause":"Play",false,v->play(f)));
+            } else if(pending) {
+                regenerationButton=button("Cancel · "+progress+"%",false,v->generate());
+                flex(controls,regenerationButton);
+            } else {
+                if(Library.canRestore(entry)) {
+                    Button restore=button("Regenerate",false,v->regenerate(entry));
+                    restore.setEnabled(editor.isEnabled());
+                    restore.setAlpha(restore.isEnabled()?1f:0.5f);
+                    flex(controls,restore);
+                } else flex(controls,label("No saved transcript",14,MUTED));
+            }
+            if(!pending) controls.addView(button("Delete",false,v->new AlertDialog.Builder(this)
+                    .setTitle("Delete entry and audio?").setNegativeButton("Cancel",null)
                     .setPositiveButton("Delete",(d,w)->{
                         if(f.equals(playing)) stop();
-                        if(!f.delete()) status.setText("Couldn’t delete this recording.");
+                        if(!Library.delete(entry)) status.setText("Couldn’t delete this entry.");
                         refresh();
                     }).show()));
             card.addView(controls);
