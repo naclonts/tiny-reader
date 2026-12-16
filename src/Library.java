@@ -81,17 +81,25 @@ final class Library {
 
     static synchronized File publish(File dir,File previous,File encoded,long seconds,Wav.Details details)
             throws IOException {
-        File entry=previous;
-        if(entry==null) {
-            String title=details.transcript.replaceAll("[^\\p{L}\\p{N} ]+"," ").replaceAll(" +"," ").trim();
-            if(title.isEmpty()) title="Recording";
-            entry=new File(dir,System.currentTimeMillis()+"-"+title.substring(0,Math.min(46,title.length())).trim()+".entry");
-            if(entry.exists()) throw new IOException("Entry already exists");
-        } else if(!entry.exists() || legacy(entry)) throw new IOException("Missing saved entry");
+        File entry=previous==null ? newEntry(dir,details.transcript) : previous;
+        return publishTo(entry,previous!=null,encoded,seconds,details);
+    }
+
+    static File newEntry(File dir,String text) throws IOException {
+        String title=text.replaceAll("[^\\p{L}\\p{N} ]+"," ").replaceAll(" +"," ").trim();
+        if(title.isEmpty()) title="Recording";
+        File entry=new File(dir,System.currentTimeMillis()+"-"+title.substring(0,Math.min(46,title.length())).trim()+".entry");
+        if(entry.exists()) throw new IOException("Entry already exists");
+        return entry;
+    }
+
+    static synchronized File publishTo(File entry,boolean regenerate,File encoded,long seconds,Wav.Details details)
+            throws IOException {
+        if(regenerate && (!entry.exists() || legacy(entry))) throw new IOException("Missing saved entry");
         File target=audio(entry);
         if(target.exists() || encoded.length()==0) throw new IOException("Invalid audio");
         // Publish metadata first. Even an interrupted rename leaves a regenerable entry.
-        save(entry,previous==null?System.currentTimeMillis():previous.lastModified(),seconds,details);
+        save(entry,regenerate?entry.lastModified():System.currentTimeMillis(),seconds,details);
         if(!encoded.renameTo(target)) throw new IOException("Cannot move encoded audio");
         return target;
     }

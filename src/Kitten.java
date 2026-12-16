@@ -66,13 +66,17 @@ final class Kitten implements Speech {
     public void close() throws OrtException { session.close(); }
 
     public void speak(String text, Sink sink) throws Exception {
+        speakFrom(text,0,sink);
+    }
+
+    public void speakFrom(String text,int completed,Sink sink) throws Exception {
         String normalized = java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFD)
                 .replaceAll("\\p{M}","").replace('’','\'').toLowerCase(Locale.US);
         normalized = normalized.replace("ø","o").replace("ł","l").replace("ß","ss")
                 .replace("æ","ae").replace("œ","oe").replace("đ","d");
         Matcher match = Pattern.compile("[a-z]+(?:'[a-z]+)*|[;:,.!?]").matcher(normalized);
         List<Long> ids = new ArrayList<>();
-        boolean first = true;
+        int phrase=0;
         while (match.find()) {
             String word = match.group();
             int punctuation = ";:,.!?".indexOf(word);
@@ -95,12 +99,12 @@ final class Kitten implements Speech {
                 for (byte p : phones) ids.add((long)(p & 255));
             }
             if (ids.size()>=180 || (punctuation>=3 && ids.size()>40)) {
-                sink.write(render(ids,first),match.end()*100/normalized.length());
-                first=false;
+                if(phrase>=completed) sink.write(render(ids,phrase==0),match.end()*100/normalized.length());
+                phrase++;
                 ids.clear();
             }
         }
-        if (!ids.isEmpty()) sink.write(render(ids,first),100);
+        if (!ids.isEmpty() && phrase>=completed) sink.write(render(ids,phrase==0),100);
     }
 
     private short[] render(List<Long> ids, boolean first) throws Exception {

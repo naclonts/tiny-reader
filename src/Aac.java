@@ -26,7 +26,7 @@ final class Aac {
         this.cancelled=cancelled;
     }
 
-    static long generate(Speech engine,String text,File file,BooleanSupplier cancelled,IntConsumer progress)
+    static long generate(Speech engine,Pending job,BooleanSupplier cancelled,IntConsumer progress)
             throws Exception {
         int rate=engine.sampleRate();
         MediaFormat format=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,rate,1);
@@ -36,13 +36,13 @@ final class Aac {
         try {
             codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
             codec.start();
-            MediaMuxer muxer=new MediaMuxer(file.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            MediaMuxer muxer=new MediaMuxer(job.output.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             try {
                 Aac writer=new Aac(codec,muxer,rate,cancelled);
-                engine.speak(Numbers.expand(text),(pcm,percent)->{
+                job.render(engine,(pcm,percent)->{
                     writer.send(pcm);
                     progress.accept(percent);
-                });
+                },cancelled);
                 if(writer.samples==0) throw new IOException("No speech");
                 writer.send(null);
                 if(writer.packets==0) throw new IOException("No encoded audio");

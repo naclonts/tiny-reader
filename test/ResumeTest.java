@@ -1,0 +1,56 @@
+package app.tinyreader;
+
+import java.io.*;
+import java.nio.file.Files;
+import java.util.*;
+
+public class ResumeTest {
+    static void check(boolean condition) {
+        if(!condition) throw new AssertionError();
+    }
+
+    public static void main(String[] args) throws Exception {
+        File files=Files.createTempDirectory("resume").toFile();
+        List<Integer> rendered=new ArrayList<>(),received=new ArrayList<>();
+        Speech engine=new Speech() {
+            public String model(){ return Kitten.Model.NANO.description(); }
+            public String voice(){ return "Otis"; }
+            public int sampleRate(){ return 24000; }
+            public void close() {}
+            public void speak(String text,Sink sink) throws Exception { speakFrom(text,0,sink); }
+            public void speakFrom(String text,int count,Sink sink) throws Exception {
+                for(int i=count;i<5;i++) {
+                    rendered.add(i);
+                    sink.write(new short[]{(short)i,-301,308},(i+1)*20);
+                }
+            }
+        };
+        String text=String.join("",Collections.nCopies(15000,"青\nA"));
+        Pending request=Pending.create(files,null,text,"PDF · file.pdf",Kitten.Model.NANO);
+        try {
+            request.render(engine,(pcm,p)->{ if(p==60) throw new InterruptedIOException(); },()->false);
+            throw new AssertionError("Expected interruption");
+        } catch(InterruptedIOException expected) {}
+        check(rendered.equals(Arrays.asList(0,1,2)));
+        Files.write(new File(request.dir,"phrase.tmp").toPath(),new byte[]{1,2});
+        Pending resumed=Pending.load(files);
+        check(resumed.savedPercent()==60);
+        check(resumed.text.equals(text) && resumed.source.equals(request.source));
+        check(resumed.model==request.model && resumed.target.equals(request.target));
+        resumed.render(engine,(pcm,p)->{
+            check(pcm[1]==-301 && pcm[2]==308);
+            received.add((int)pcm[0]);
+        },()->false);
+        check(rendered.equals(Arrays.asList(0,1,2,3,4)) && received.equals(rendered));
+        Files.write(resumed.output.toPath(),new byte[]{1,2});
+        File audio=Library.publishTo(resumed.target,false,resumed.output,100,
+                new Wav.Details(engine.model(),engine.voice(),resumed.source,text));
+        check(Pending.load(files)==null && audio.exists() && Library.scan(files).length==1);
+        check(audio.delete());
+        Pending regen=Pending.create(files,resumed.target,text,resumed.source,request.model);
+        check(Pending.load(files).previous.equals(resumed.target));
+        regen.discard();
+        check(Pending.load(files)==null && regen.dir.list().length==0 && regen.target.exists());
+        check(Library.delete(regen.target) && regen.dir.delete() && files.delete());
+    }
+}

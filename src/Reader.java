@@ -2,9 +2,6 @@ package app.tinyreader;
 
 import android.app.*;
 import android.content.*;
-import android.content.res.AssetFileDescriptor;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.media.*;
@@ -43,7 +40,8 @@ public class Reader extends Activity {
             if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) setPlaying(false);
         }
     };
-    private volatile boolean cancel;
+    private Button discard;
+    private Pending displayed;
     private boolean generating;
     private File regenerating;
     private Button regenerationButton;
@@ -183,6 +181,9 @@ public class Reader extends Activity {
         gap(body,12);
         read=button("Read aloud",true,v->generate());
         body.addView(read,-1,dp(54));
+        discard=button("Discard saved progress",false,v->GenerationService.cancel());
+        discard.setVisibility(View.GONE);
+        body.addView(discard);
         status=label("Speech stays on this device.",14,MUTED);
         body.addView(status);
         gap(body,18);
@@ -229,8 +230,8 @@ public class Reader extends Activity {
         }
         read.setText(generating?"Cancel recording":"Read aloud");
         if(generating) { read.setEnabled(true); read.setAlpha(1f); }
-        if(value) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(generating && GenerationService.paused) read.setText("Resume recording");
+        discard.setVisibility(generating && GenerationService.paused ? View.VISIBLE : View.GONE);
         status.setText(message);
         refresh();
     }
@@ -257,9 +258,8 @@ public class Reader extends Activity {
 
     private void generate() {
         if(generating) {
-            cancel=true;
-            read.setEnabled(false);
-            status.setText("Stopping after this phrase…");
+            if(GenerationService.paused) GenerationService.launch(this,displayed);
+            else GenerationService.cancel();
             return;
         }
         String text=editor.getText().toString().trim();
@@ -291,52 +291,50 @@ public class Reader extends Activity {
         }
     }
 
-    // Uncompressed APK assets can be mapped directly, avoiding an 83 MB Java heap allocation.
-    private ByteBuffer mapWeights(Kitten.Model model) throws IOException {
-        try(AssetFileDescriptor fd=getAssets().openFd(model.weights);
-            FileInputStream stream=new FileInputStream(fd.getFileDescriptor())) {
-            return stream.getChannel().map(FileChannel.MapMode.READ_ONLY,fd.getStartOffset(),fd.getLength());
+    private void record(String text,String source,File previous,Kitten.Model model) {
+        stop();
+        try {
+            Pending job=Pending.create(getFilesDir(),previous,text,source,model);
+            GenerationService.launch(this,job);
+            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    !=android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                    !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications",false)) {
+                getPreferences(MODE_PRIVATE).edit().putBoolean("askedNotifications",true).apply();
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},2);
+            }
+        } catch(IOException e) {
+            status.setText("Couldn’t save recording progress. Check available storage.");
         }
     }
 
-    private void record(String text,String source,File previous,Kitten.Model model) {
-        stop();
-        cancel=false;
-        generating=true;
-        regenerating=previous;
-        progress=0;
-        setBusy(true,"Loading Kitten "+model.label+"…");
-        worker.execute(()->{
-            File temp=null;
-            try {
-                temp=File.createTempFile("speech",".part",getCacheDir());
-                long duration;
-                Wav.Details details;
-                try(Speech engine=new Kitten(getAssets()::open,model,mapWeights(model))) {
-                    details=new Wav.Details(engine.model(),engine.voice(),source,text);
-                    duration=Aac.generate(engine,text,temp,()->cancel,p->runOnUiThread(()->{
-                        if(cancel) return;
-                        progress=p;
-                        status.setText("Otis · "+model.label+" · "+p+"%");
-                        if(regenerationButton!=null) regenerationButton.setText("Cancel · "+p+"%");
-                    }));
+    private void syncGeneration() {
+        Pending job=GenerationService.current;
+        if(job!=null) {
+            progress=GenerationService.percent;
+            boolean changed=displayed!=job || GenerationService.paused || "Resume recording".contentEquals(read.getText());
+            if(changed) {
+                displayed=job;
+                generating=true;
+                regenerating=job.previous;
+                if(job.previous==null && editor.length()==0) {
+                    editor.setText(job.text);
+                    editorSource=job.source;
+                    if(job.model==Kitten.Model.MINI && miniAvailable) mini.setChecked(true);
+                    else nano.setChecked(true);
                 }
-                if(cancel || Thread.currentThread().isInterrupted()) throw new CancellationException();
-                File file=Library.publish(getFilesDir(),previous,temp,duration,details);
-                runOnUiThread(()->{
-                    if(isDestroyed()) return;
-                    setBusy(false,"Saved to Recordings.");
-                    if(hasWindowFocus()) play(file);
-                });
-            } catch(CancellationException ex) {
-                runOnUiThread(()->setBusy(false,"Recording cancelled."));
-            } catch(Exception ex) {
-                runOnUiThread(()->{
-                    setBusy(false,"Couldn’t record. Check storage and try again.");
-                    Toast.makeText(this,"Couldn’t save audio.",Toast.LENGTH_SHORT).show();
-                });
-            } finally { if(temp!=null) temp.delete(); }
-        });
+                setBusy(true,GenerationService.message);
+            } else {
+                status.setText(GenerationService.message);
+                if(regenerationButton!=null) regenerationButton.setText("Cancel · "+progress+"%");
+            }
+        } else if(generating || GenerationService.message!=null) {
+            File audio=GenerationService.completed;
+            GenerationService.completed=null;
+            displayed=null;
+            setBusy(false,GenerationService.message);
+            GenerationService.message=null;
+            if(audio!=null && hasWindowFocus() && !isFinishing()) play(audio);
+        }
     }
 
     private void startSession() {
@@ -551,7 +549,7 @@ public class Reader extends Activity {
             if(available) {
                 flex(controls,button(f.equals(playing)&&player.isPlaying()?"Pause":"Play",false,v->play(f)));
             } else if(pending) {
-                regenerationButton=button("Cancel · "+progress+"%",false,v->generate());
+                regenerationButton=button(GenerationService.paused?"Resume":"Cancel · "+progress+"%",false,v->generate());
                 flex(controls,regenerationButton);
             } else {
                 if(Library.canRestore(entry)) {
@@ -580,8 +578,26 @@ public class Reader extends Activity {
             timer.postDelayed(this,60000);
         }
     };
-    protected void onResume() { super.onResume(); check.run(); }
-    protected void onPause() { timer.removeCallbacks(check); super.onPause(); }
+    protected void onResume() {
+        super.onResume();
+        GenerationService.listener=this::syncGeneration;
+        try {
+            if(GenerationService.current==null) {
+                Pending job=Pending.load(getFilesDir());
+                if(job!=null) GenerationService.launch(this,job);
+            }
+            syncGeneration();
+        } catch(IOException | IllegalArgumentException e) {
+            status.setText("Couldn’t read saved progress.");
+        }
+        check.run();
+    }
+
+    protected void onPause() {
+        GenerationService.listener=null;
+        timer.removeCallbacks(check);
+        super.onPause();
+    }
     protected void onDestroy() {
         stop();
         worker.shutdownNow();

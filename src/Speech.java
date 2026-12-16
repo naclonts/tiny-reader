@@ -8,6 +8,10 @@ interface Speech extends AutoCloseable {
     int sampleRate();
     interface Sink { void write(short[] samples, int percent) throws IOException; }
     void speak(String text, Sink sink) throws Exception;
+    default void speakFrom(String text,int completed,Sink sink) throws Exception {
+        if(completed!=0) throw new IOException("Model cannot resume");
+        speak(text,sink);
+    }
 }
 
 class Wav {
