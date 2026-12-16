@@ -11,7 +11,12 @@ interface Speech extends AutoCloseable {
 }
 
 class Wav {
-    static void generate(Speech engine, String text, File file, java.util.function.IntConsumer progress) throws Exception {
+    static final String PASTED="Pasted text";
+    static final String UNKNOWN="Source unavailable";
+    private static final int TR01=0x54523031, TR02=0x54523032;
+    private static final int MAX_DETAILS=256*1024;
+
+    static void generate(Speech engine, String text, String source, File file, java.util.function.IntConsumer progress) throws Exception {
         try (RandomAccessFile out = new RandomAccessFile(file, "rw")) {
             out.setLength(0);
             out.seek(44);
@@ -25,8 +30,11 @@ class Wav {
             int size = (int)out.length()-44;
             if (size <= 0) throw new IOException("No English words found");
             // A private RIFF chunk keeps text and audio together through rename, deletion and expiry.
-            byte[] details=(engine.model()+"\n"+engine.voice()+"\n"+text).getBytes("UTF-8");
-            out.writeBytes("TR01");
+            // The first three fields are single lines. The transcript can span many lines.
+            String origin=source.replace('\n',' ').replace('\r',' ');
+            byte[] details=(engine.model()+"\n"+engine.voice()+"\n"+origin+"\n"+text).getBytes("UTF-8");
+            if(details.length>MAX_DETAILS) throw new IOException("Recording metadata too large");
+            out.writeInt(TR02);
             out.writeInt(Integer.reverseBytes(details.length));
             out.write(details);
             if((details.length & 1)!=0) out.write(0);
@@ -45,10 +53,11 @@ class Wav {
     }
 
     static final class Details {
-        final String model,voice,transcript;
-        Details(String model,String voice,String transcript) {
+        final String model,voice,source,transcript;
+        Details(String model,String voice,String source,String transcript) {
             this.model=model;
             this.voice=voice;
+            this.source=source;
             this.transcript=transcript;
         }
     }
@@ -69,16 +78,18 @@ class Wav {
             in.seek(40);
             long end=44L+Integer.toUnsignedLong(Integer.reverseBytes(in.readInt()));
             // Both prior builds shipped only this model and voice.
-            if(end==in.length()) return new Details("Kitten TTS 2 Nano · INT8","Otis",null);
+            if(end==in.length()) return new Details("Kitten TTS 2 Nano · INT8","Otis",UNKNOWN,null);
             in.seek(end);
-            if(in.readInt()!=0x54523031) throw new IOException("Unknown recording metadata");
+            int version=in.readInt();
+            if(version!=TR01 && version!=TR02) throw new IOException("Unknown recording metadata");
             int length=Integer.reverseBytes(in.readInt());
-            if(length<0 || length>200000) throw new IOException("Invalid recording metadata");
+            if(length<0 || length>MAX_DETAILS) throw new IOException("Invalid recording metadata");
             byte[] data=new byte[length];
             in.readFully(data);
-            String[] parts=new String(data,"UTF-8").split("\n",3);
-            if(parts.length!=3) throw new IOException("Incomplete recording metadata");
-            return new Details(parts[0],parts[1],parts[2]);
+            int fields=version==TR02 ? 4 : 3;
+            String[] parts=new String(data,"UTF-8").split("\n",fields);
+            if(parts.length!=fields) throw new IOException("Incomplete recording metadata");
+            return new Details(parts[0],parts[1],version==TR02 ? parts[2] : UNKNOWN,parts[fields-1]);
         }
     }
 }

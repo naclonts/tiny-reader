@@ -8,6 +8,9 @@ import android.media.*;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.*;
+import android.text.*;
+import android.text.method.LinkMovementMethod;
+import android.text.style.URLSpan;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -20,6 +23,7 @@ public class Reader extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private LinearLayout library;
     private EditText editor;
+    private String editorSource=Wav.PASTED;
     private TextView status;
     private Button read, link, pdf, clear;
     private MediaPlayer player;
@@ -107,6 +111,14 @@ public class Reader extends Activity {
         body.addView(actions);
         gap(body,12);
         editor=new EditText(this);
+        editor.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {
+                // Edits keep the original source. Clearing or replacing everything starts fresh.
+                if(start==0 && count==s.length()) editorSource=Wav.PASTED;
+            }
+            public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            public void afterTextChanged(Editable s) {}
+        });
         editor.setHint("Paste text here, or import an article or PDF…");
         editor.setTextColor(INK);
         editor.setHintTextColor(MUTED);
@@ -172,15 +184,16 @@ public class Reader extends Activity {
         status.setText(message);
     }
 
-    private void importText(Callable<String> source) {
+    private void importText(Callable<Imports> source) {
         setBusy(true,"Extracting text…");
         worker.execute(()->{
             try {
-                String text=source.call();
+                Imports imported=source.call();
                 runOnUiThread(()->{
-                    if(text.isEmpty()) setBusy(false,"No text found. Try a text PDF or paste the article.");
+                    if(imported.text.isEmpty()) setBusy(false,"No text found. Try a text PDF or paste the article.");
                     else {
-                        editor.setText(text);
+                        editor.setText(imported.text);
+                        editorSource=imported.source;
                         setBusy(false,"Review the text before reading.");
                     }
                 });
@@ -204,6 +217,7 @@ public class Reader extends Activity {
         if(text.length()>50000) { status.setText("Read up to 50,000 characters at a time."); return; }
         stop();
         refresh();
+        String source=editorSource;
         cancel=false;
         generating=true;
         setBusy(true,"Loading Otis…");
@@ -212,7 +226,7 @@ public class Reader extends Activity {
             try {
                 temp=File.createTempFile("speech",".part",getCacheDir());
                 try(Speech engine=new Kitten(getAssets()::open)) {
-                    Wav.generate(engine,text,temp,
+                    Wav.generate(engine,text,source,temp,
                         p->{
                             if(cancel) throw new CancellationException();
                             runOnUiThread(()->status.setText("Recording with Otis · "+p+"%"));
@@ -361,6 +375,19 @@ public class Reader extends Activity {
             content.setPadding(dp(24),dp(8),dp(24),dp(16));
             content.addView(label(details.model,16,INK));
             content.addView(label("Voice · "+details.voice,16,MUTED));
+            gap(content,12);
+            TextView origin=label("Source",19,INK);
+            origin.setTypeface(Typeface.SERIF,Typeface.BOLD);
+            content.addView(origin);
+            TextView source=label(details.source,16,INK);
+            if(details.source.startsWith("https://")) {
+                SpannableString url=new SpannableString(details.source);
+                url.setSpan(new URLSpan(details.source),0,url.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                source.setText(url);
+                source.setLinkTextColor(INK);
+                source.setMovementMethod(LinkMovementMethod.getInstance());
+            } else source.setTextIsSelectable(true);
+            content.addView(source);
             gap(content,12);
             TextView heading=label("Transcript",19,INK);
             heading.setTypeface(Typeface.SERIF,Typeface.BOLD);

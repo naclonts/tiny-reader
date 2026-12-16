@@ -2,6 +2,8 @@ package app.tinyreader;
 
 import android.content.Context;
 import android.net.Uri;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import com.tom_roush.pdfbox.io.MemoryUsageSetting;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
@@ -12,7 +14,14 @@ import java.io.*;
 import java.util.*;
 
 final class Imports {
-    static String link(String url) throws Exception {
+    final String text,source;
+
+    Imports(String text,String source) {
+        this.text=text;
+        this.source=source;
+    }
+
+    static Imports link(String url) throws Exception {
         if(!url.contains("://")) url="https://"+url;
         URL target=new URL(url);
         if(!target.getProtocol().equals("https") || target.getHost().isEmpty())
@@ -32,12 +41,28 @@ final class Imports {
                     if(data.size()+n>5000000) throw new IOException("Page exceeds 5 MB.");
                     data.write(block,0,n);
                 }
-                return Clean.web(Jsoup.parse(new ByteArrayInputStream(data.toByteArray()),null,url));
+                String text=Clean.web(Jsoup.parse(new ByteArrayInputStream(data.toByteArray()),null,url));
+                // Preserve the original address even when the server redirects.
+                return new Imports(text,target.toExternalForm());
             }
         } finally { request.disconnect(); }
     }
 
-    static String pdf(Context c,Uri uri) throws Exception {
+    static String pdfSource(Context c,Uri uri) {
+        String column=OpenableColumns.DISPLAY_NAME;
+        try(Cursor cursor=c.getContentResolver().query(uri,new String[]{column},null,null,null)) {
+            if(cursor!=null && cursor.moveToFirst()) {
+                int index=cursor.getColumnIndex(column);
+                String name=index<0 ? null : cursor.getString(index);
+                if(name!=null && !name.trim().isEmpty()) return "PDF · "+name;
+            }
+        } catch(RuntimeException ignored) {
+            // Some document providers allow reading but don't expose a name.
+        }
+        return "PDF · Filename unavailable";
+    }
+
+    static Imports pdf(Context c,Uri uri) throws Exception {
         PDFBoxResourceLoader.init(c);
         MemoryUsageSetting memory=MemoryUsageSetting.setupMixed(16000000,150000000).setTempDir(c.getCacheDir());
         try(InputStream in=c.getContentResolver().openInputStream(uri);
@@ -45,7 +70,7 @@ final class Imports {
             PDFTextStripper stripper=new PDFTextStripper();
             stripper.setSortByPosition(true);
             stripper.setPageEnd("\f");
-            return Clean.pdf(Arrays.asList(stripper.getText(doc).split("\f")));
+            return new Imports(Clean.pdf(Arrays.asList(stripper.getText(doc).split("\f"))),pdfSource(c,uri));
         }
     }
 }
