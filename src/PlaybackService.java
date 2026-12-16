@@ -7,6 +7,7 @@ import android.media.*;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.*;
+import android.view.KeyEvent;
 import java.io.*;
 
 /** Started for playback, bound only while the library is visible. All calls run on the main thread. */
@@ -25,13 +26,18 @@ public final class PlaybackService extends Service {
             if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) setPlaying(false);
         }
     };
-    private AudioFocusRequest focus;
+    private Focus focus;
+    private boolean resumeOnGain;
     private MediaSession session;
     private MediaPlayer player;
     private File playing;
     private Playback playback;
     private SharedPreferences bookmarks;
-    private final Runnable pausedTimeout=this::stop;
+    private final Runnable pausedTimeout=()->{
+        savePosition();
+        HeadsetReceiver.remember(this,playing);
+        finish(null);
+    };
 
     interface Listener { void changed(String message); }
     private Listener listener;
@@ -68,6 +74,7 @@ public final class PlaybackService extends Service {
                     throw new IOException("Invalid recording");
                 File audio=new File(getFilesDir(),name);
                 if(!audio.isFile() || Library.expired(audio)) throw new IOException("Missing recording");
+                HeadsetReceiver.remember(this,null);
                 if(!audio.equals(playing)) {
                     savePosition();
                     releasePlayer();
@@ -159,11 +166,25 @@ public final class PlaybackService extends Service {
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         session.setPlaybackToLocal(speechAudio);
         session.setSessionActivity(openReader());
+        HeadsetReceiver.register(this,session);
         // Keep the passage and filename off lock screens and paired displays.
         session.setMetadata(new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE,"Tiny Reader")
                 .putLong(MediaMetadata.METADATA_KEY_DURATION,player.getDuration()).build());
         session.setCallback(new MediaSession.Callback() {
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                KeyEvent event=intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                if(event==null) return false;
+                int key=event.getKeyCode();
+                if(!HeadsetReceiver.toggle(key) && key!=KeyEvent.KEYCODE_MEDIA_PLAY &&
+                        key!=KeyEvent.KEYCODE_MEDIA_PAUSE) return super.onMediaButtonEvent(intent);
+                // A single press sends down and up, and a held button may repeat.
+                if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0) {
+                    if(HeadsetReceiver.toggle(key)) setPlaying(!isPlaying() && !resumeOnGain);
+                    else setPlaying(key==KeyEvent.KEYCODE_MEDIA_PLAY);
+                }
+                return true;
+            }
             public void onPlay() { setPlaying(true); }
             public void onPause() { setPlaying(false); }
             public void onStop() { stop(); }
@@ -194,21 +215,29 @@ public final class PlaybackService extends Service {
     }
 
     void setPlaying(boolean shouldPlay) {
+        // A manual pause or headphone disconnect must also cancel an interruption
+        // while the player is already paused. Never resume onto the phone speaker.
+        if(resumeOnGain) abandonFocus();
+        changePlayback(shouldPlay,false);
+    }
+
+    private void changePlayback(boolean shouldPlay,boolean interrupted) {
         if(player==null) return;
         try {
             if(Library.expired(playing)) { stop(); return; }
             if(shouldPlay==isPlaying()) return;
             timer.removeCallbacks(pausedTimeout);
             if(shouldPlay) {
-                if(!requestFocus()) { finish("Audio is busy. Try playing again."); return; }
+                if(focus==null && !requestFocus()) { finish("Audio is busy. Try playing again."); return; }
+                resumeOnGain=false;
                 player.start();
                 timer.postDelayed(checkpoint,5000);
             } else {
                 player.pause();
                 timer.removeCallbacks(checkpoint);
                 savePosition();
-                abandonFocus();
-                // Allow headset resume without keeping an idle service indefinitely.
+                resumeOnGain=interrupted;
+                if(!interrupted) abandonFocus();
                 timer.postDelayed(pausedTimeout,10*60*1000);
             }
             publishState();
@@ -221,24 +250,45 @@ public final class PlaybackService extends Service {
         }
     }
 
-    private boolean requestFocus() {
-        MediaPlayer current=player;
-        AudioFocusRequest request=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+    // Retain the focus request and disconnect receiver during brief interruptions.
+    // Ignore callbacks queued for an earlier request, even on the same track.
+    private final class Focus implements AudioManager.OnAudioFocusChangeListener {
+        final AudioFocusRequest request=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(speechAudio).setWillPauseWhenDucked(true)
-                .setOnAudioFocusChangeListener(change->{
-                    if(current==player && change<0) setPlaying(false);
-                },timer).build();
-        if(getSystemService(AudioManager.class).requestAudioFocus(request)
+                .setOnAudioFocusChangeListener(this,timer).build();
+
+        @Override public void onAudioFocusChange(int change) {
+            if(this!=focus) return;
+            switch(change) {
+                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                    changePlayback(false,true);
+                    break;
+                case AudioManager.AUDIOFOCUS_GAIN:
+                    if(resumeOnGain) changePlayback(true,false);
+                    break;
+                case AudioManager.AUDIOFOCUS_LOSS:
+                    setPlaying(false);
+                    break;
+            }
+        }
+    }
+
+    private boolean requestFocus() {
+        Focus candidate=new Focus();
+        if(getSystemService(AudioManager.class).requestAudioFocus(candidate.request)
                 !=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false;
-        focus=request;
+        focus=candidate;
         registerReceiver(disconnected,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         return true;
     }
 
     private void abandonFocus() {
+        resumeOnGain=false;
         if(focus==null) return;
-        getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+        AudioFocusRequest request=focus.request;
         focus=null;
+        getSystemService(AudioManager.class).abandonAudioFocusRequest(request);
         unregisterReceiver(disconnected);
     }
 

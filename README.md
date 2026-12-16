@@ -5,10 +5,15 @@ Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitt
 You can lock the screen while recording. If Android stops the app, reopen it to resume from the last completed phrase. Temporary audio is removed on completion or cancellation.
 
 Playback continues when you switch apps or lock your screen. Use Android’s
-media controls to pause, resume or skip 15 seconds. The lock screen shows
-Tiny Reader without the recording title or transcript. Disconnecting headphones
-or losing audio focus pauses playback. After ten minutes paused, the playback
-service closes and you can resume from the saved position in the app.
+media controls to skip 15 seconds or press the headset play/pause button
+to pause and resume with the screen locked. The lock screen shows Tiny Reader
+without the recording title or transcript.
+
+Brief interruptions such as navigation prompts pause playback until Android
+returns audio focus. A manual pause, headphone disconnect or permanent focus
+loss cancels automatic resume. After ten minutes paused, the playback service
+shuts down. A headset play press can reopen the same recording at its saved
+position if Android still routes media buttons to Tiny Reader.
 
 Tap **Play** to show the seek bar. Drag it or tap **−15 s** and **+15 s** to
 move while playing or paused. Each recording saves its place on this device
@@ -32,8 +37,8 @@ The first build downloads Nano and its dependencies. To include Mini too, run `.
 After building, run `./test/android/run.sh` with Maven, JDK 17 and unzip
 to exercise background playback under Robolectric on Android 14 and 15.
 These optional tests download Android framework jars into `build/lifecycle`
-and check screen-off playback, activity recreation, notification controls,
-headphone disconnection, saved positions and cleanup.
+and simulate 45 minutes of screen-off playback, activity recreation,
+headset and notification controls, interruptions, saved positions and cleanup.
 
 ## Pronunciation
 

@@ -3,6 +3,11 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.os.*;
+import android.view.KeyEvent;
+import android.media.session.MediaSession;
+import android.media.session.MediaSessionManager.RemoteUserInfo;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 import android.media.*;
 import java.io.*;
 import java.time.Duration;
@@ -25,8 +30,12 @@ public class PlaybackServiceTest {
     int id;
 
     void open(File f) throws Exception {
+        open(f,120000);
+    }
+
+    void open(File f,int duration) throws Exception {
         f.createNewFile();
-        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(f.getAbsolutePath()),new ShadowMediaPlayer.MediaInfo(120000,0));
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(f.getAbsolutePath()),new ShadowMediaPlayer.MediaInfo(duration,0));
         PlaybackService.open(service,f);
         Intent intent=shadowOf((ContextWrapper)service).getNextStartedService();
         service.onStartCommand(intent,0,++id);
@@ -133,5 +142,151 @@ public class PlaybackServiceTest {
             assertEquals(action.equals("play"),service.isPlaying());
         }
         assertTrue(shadowOf(service).isForegroundStopped());
+    }
+
+    private void lockScreen() {
+        service.onUnbind(new Intent());
+        shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(false);
+    }
+
+    private AudioManager.OnAudioFocusChangeListener focusListener() {
+        return shadowOf(service.getSystemService(AudioManager.class)).getLastAudioFocusRequest()
+                .audioFocusRequest.getOnAudioFocusChangeListener();
+    }
+
+    private Intent button(int action,int key,int repeat) {
+        long now=SystemClock.uptimeMillis();
+        return new Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT,
+                new KeyEvent(now,now,action,key,repeat));
+    }
+
+    // Robolectric has no Bluetooth stack. Inject Android's media-button intents at
+    // the session boundary so they run through the registered callback and handler.
+    private void sendKey(int action,int key,int repeat) {
+        MediaSession session=ReflectionHelpers.getField(service,"session");
+        assertTrue(session.isActive());
+        ReflectionHelpers.callInstanceMethod(session,"dispatchMediaButton",
+                ClassParameter.from(RemoteUserInfo.class,new RemoteUserInfo("android",1,1000)),
+                ClassParameter.from(Intent.class,button(action,key,repeat)));
+        advance(10);
+    }
+
+    private void tap(int key) {
+        sendKey(KeyEvent.ACTION_DOWN,key,0);
+        sendKey(KeyEvent.ACTION_UP,key,0);
+    }
+
+    @Test public void longScreenOffPlaybackKeepsAdvancing() throws Exception {
+        open(new File(service.getFilesDir(),"long.m4a"),60*60_000);
+        lockScreen();
+        for(int minutes=5;minutes<=45;minutes+=5) {
+            advance(5*60_000);
+            assertTrue(service.isPlaying());
+            assertTrue(service.current().position()>=minutes*60_000-100);
+            assertFalse(shadowOf(service).isForegroundStopped());
+            assertTrue(service.getSharedPreferences(PlaybackService.BOOKMARKS,0)
+                    .getInt(Playback.key(service.audio()),0)>=minutes*60_000-5100);
+        }
+    }
+
+    @Test public void headsetTogglesWhileLocked() {
+        lockScreen();
+        advance(5000);
+        tap(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        assertFalse(service.isPlaying());
+        int paused=service.current().position();
+        advance(6000);
+        assertEquals(paused,service.current().position());
+        sendKey(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_HEADSETHOOK,0);
+        sendKey(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_HEADSETHOOK,1);
+        sendKey(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_HEADSETHOOK,0);
+        assertTrue(service.isPlaying());
+        advance(1500);
+        assertTrue(service.current().position()>paused);
+        tap(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        assertFalse(service.isPlaying());
+        tap(KeyEvent.KEYCODE_MEDIA_PLAY);
+        assertTrue(service.isPlaying());
+    }
+
+    @Test public void resumesAfterTransientFocusLossOnly() {
+        lockScreen();
+        AudioManager.OnAudioFocusChangeListener focus=focusListener();
+        for(int interruption:new int[]{AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK}) {
+            focus.onAudioFocusChange(interruption);
+            assertFalse(service.isPlaying());
+            int paused=service.current().position();
+            advance(3000);
+            assertEquals(paused,service.current().position());
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN);
+            assertTrue(service.isPlaying());
+        }
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS);
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN);
+        assertFalse(service.isPlaying());
+    }
+
+    @Test public void pauseOrDisconnectCancelsAutomaticResume() {
+        lockScreen();
+        AudioManager.OnAudioFocusChangeListener focus=focusListener();
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+        tap(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN);
+        assertFalse(service.isPlaying());
+        command("play");
+        focus=focusListener();
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+        service.sendBroadcast(new Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        advance(100);
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN);
+        assertFalse(service.isPlaying());
+    }
+
+    @Test public void headsetRestoresPositionAfterIdleShutdown() {
+        lockScreen();
+        advance(14000);
+        tap(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        int paused=service.current().position();
+        advance(600001);
+        assertNull(service.current());
+        HeadsetReceiver receiver=new HeadsetReceiver();
+        receiver.onReceive(service,button(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,0));
+        receiver.onReceive(service,button(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,1));
+        receiver.onReceive(service,button(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_PAUSE,0));
+        assertNull(shadowOf((ContextWrapper)service).getNextStartedService());
+        receiver.onReceive(service,button(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,0));
+        Intent start=shadowOf((ContextWrapper)service).getNextStartedService();
+        assertNotNull(start);
+        service.onStartCommand(start,0,++id);
+        assertTrue(service.isPlaying());
+        assertEquals(audio,service.audio());
+        assertEquals(paused,service.current().position());
+        command("stop");
+        receiver.onReceive(service,button(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_PLAY,0));
+        assertNull(shadowOf((ContextWrapper)service).getNextStartedService());
+    }
+
+    @Test public void headsetCannotReopenReplacedAudio() {
+        lockScreen();
+        tap(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        advance(600001);
+        assertTrue(audio.setLastModified(audio.lastModified()-60000));
+        new HeadsetReceiver().onReceive(service,button(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_PLAY,0));
+        assertNull(shadowOf((ContextWrapper)service).getNextStartedService());
+    }
+
+    @Test public void oldFocusCallbackCannotInterruptNewPlayback() {
+        lockScreen();
+        AudioManager.OnAudioFocusChangeListener earlier=focusListener();
+        tap(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        tap(KeyEvent.KEYCODE_MEDIA_PLAY);
+        earlier.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS);
+        assertTrue(service.isPlaying());
+        AudioManager.OnAudioFocusChangeListener current=focusListener();
+        current.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+        current.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS);
+        current.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN);
+        assertFalse(service.isPlaying());
     }
 }
