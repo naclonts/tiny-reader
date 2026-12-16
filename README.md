@@ -2,6 +2,13 @@
 
 Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitten TTS 2 Nano runs offline with Otis and an expanded English pronunciation dictionary. Only fetching a link needs internet access.
 
+<img src="docs/tiny-reader.png" alt="Tiny Reader playing a sample recording, with 15-second skip controls and the installed version below the recordings list" width="320">
+
+## Recording and playback
+
+Paste text, tap **Fetch link** or choose **Open PDF**, then tap **Read aloud**.
+To check which version is installed, scroll to the bottom of **Recordings**.
+
 You can lock the screen while recording. If Android stops the app, reopen it to resume from the last completed phrase. Temporary audio is removed on completion or cancellation.
 
 Playback continues when you switch apps or lock your screen. Use Android’s
@@ -21,8 +28,6 @@ when you switch, pause or leave the app. Tap **Resume** to return to the
 displayed time. Finished and regenerated recordings start from the beginning.
 
 Audio is saved as 48 kbps AAC and removed after 30 days. Entries stay until you delete them. Tap **Regenerate** to recreate audio offline from a saved transcript.
-
-<img src="docs/tiny-reader.png" alt="Tiny Reader editor and saved recording with a Details link" width="320">
 
 ## Build
 

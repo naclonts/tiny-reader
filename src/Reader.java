@@ -139,6 +139,7 @@ public class Reader extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ScrollView scroll=new ScrollView(this);
         scroll.setBackgroundColor(PAPER);
+        scroll.setFillViewport(true);
         LinearLayout body=group(false);
         body.setPadding(dp(20),dp(24),dp(20),dp(32));
         scroll.addView(body);
@@ -196,6 +197,17 @@ public class Reader extends Activity {
         body.addView(heading);
         library=group(false);
         body.addView(library);
+        try {
+            String version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+            if(!TextUtils.isEmpty(version)) {
+                body.addView(new Space(this),new LinearLayout.LayoutParams(-1,dp(16),1));
+                TextView footer=label("Tiny Reader v"+version,12,MUTED);
+                footer.setGravity(Gravity.CENTER);
+                body.addView(footer);
+            }
+        } catch(android.content.pm.PackageManager.NameNotFoundException ignored) {
+            // The version is optional if package metadata is unavailable.
+        }
         setContentView(scroll);
         Expiry.schedule(this);
     }
