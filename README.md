@@ -1,8 +1,13 @@
 # Tiny Reader
 
-Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitten TTS 2 Nano runs on your device using the Otis voice. Only fetching a link needs internet access. Recordings stay on your device for 30 days.
+Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitten TTS 2 Nano runs offline using the Otis voice. Only fetching a link needs internet access.
 
-<img src="docs/tiny-reader.png" alt="Tiny Reader with a passage ready to read and a saved recording" width="320">
+Recordings stay on your device for 30 days. Tap one to see its transcript, model, and voice.
+
+<p>
+  <img src="docs/tiny-reader.png" alt="Tiny Reader editor and saved recording with a Details link" width="45%">
+  <img src="docs/recording-details.png" alt="Recording details showing the transcript, Kitten TTS 2 Nano INT8 model, and Otis voice" width="45%">
+</p>
 
 ## Build
 
