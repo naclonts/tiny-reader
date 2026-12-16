@@ -4,7 +4,9 @@ import android.app.*;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
-import android.media.MediaPlayer;
+import android.media.*;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -22,6 +24,16 @@ public class Reader extends Activity {
     private Button read, link, pdf, clear;
     private MediaPlayer player;
     private File playing;
+    private MediaSession session;
+    private AudioFocusRequest focus;
+    private final AudioAttributes speechAudio=new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+    private final BroadcastReceiver disconnected=new BroadcastReceiver() {
+        public void onReceive(Context context,Intent intent) {
+            if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) setPlaying(false);
+        }
+    };
     private volatile boolean cancel;
     private boolean generating;
     private final Handler timer=new Handler(Looper.getMainLooper());
@@ -225,10 +237,95 @@ public class Reader extends Activity {
         });
     }
 
+    private void startSession() {
+        session=new MediaSession(this,"Tiny Reader");
+        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        session.setPlaybackToLocal(speechAudio);
+        // Keep the passage and filename off lock screens and paired displays.
+        session.setMetadata(new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE,"Tiny Reader")
+                .putLong(MediaMetadata.METADATA_KEY_DURATION,player.getDuration()).build());
+        session.setCallback(new MediaSession.Callback() {
+            public void onPlay() { setPlaying(true); }
+            public void onPause() { setPlaying(false); }
+            public void onStop() { stop(); refresh(); }
+            public void onSeekTo(long position) { seek(position); }
+        },timer);
+        player.setOnSeekCompleteListener(mp->{ if(mp==player) publishState(); });
+    }
+
+    // Android maps headset toggle keys to onPlay/onPause using this state.
+    private void publishState() {
+        boolean active=player.isPlaying();
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_PLAY |
+                        PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO)
+                .setState(active ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                        player.getCurrentPosition(),active ? 1f : 0f).build());
+    }
+
+    private void seek(long position) {
+        if(player!=null) player.seekTo((int)Math.max(0,Math.min(position,player.getDuration())));
+    }
+
+    private void abandonFocus() {
+        if(focus==null) return;
+        getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+        focus=null;
+        unregisterReceiver(disconnected);
+    }
+
+    private boolean requestFocus() {
+        MediaPlayer current=player;
+        AudioFocusRequest request=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(speechAudio).setWillPauseWhenDucked(true)
+                .setOnAudioFocusChangeListener(change->{
+                    if(current==player && change<0) setPlaying(false);
+                },timer).build();
+        if(getSystemService(AudioManager.class).requestAudioFocus(request)
+                !=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false;
+        registerReceiver(disconnected,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        focus=request;
+        return true;
+    }
+
     private void stop() {
+        if(session!=null) {
+            session.setCallback(null);
+            session.setActive(false);
+            session.release();
+            session=null;
+        }
         if(player!=null) player.release();
         player=null;
         playing=null;
+        abandonFocus();
+    }
+
+    private void setPlaying(boolean shouldPlay) {
+        if(player==null) return;
+        try {
+            if(Expiry.expired(playing)) stop();
+            else if(shouldPlay!=player.isPlaying()) {
+                if(shouldPlay) {
+                    if(!requestFocus()) {
+                        status.setText("Audio is busy. Try playing again.");
+                        refresh();
+                        return;
+                    }
+                    player.start();
+                } else {
+                    player.pause();
+                    abandonFocus();
+                }
+                publishState();
+                session.setActive(true); // Stay available for headset resume while paused.
+            }
+        } catch(IllegalStateException ex) {
+            stop();
+            status.setText("Couldn’t play this recording.");
+        }
+        refresh();
     }
 
     private void play(File f) {
@@ -237,19 +334,23 @@ public class Reader extends Activity {
             if(!f.equals(playing)) {
                 stop();
                 player=new MediaPlayer();
+                player.setAudioAttributes(speechAudio);
                 player.setDataSource(f.getAbsolutePath());
                 player.prepare();
                 playing=f;
                 player.setOnCompletionListener(mp->{ if(mp==player) { stop(); refresh(); } });
-                player.setOnErrorListener((mp,what,extra)->{ stop(); refresh(); return true; });
+                player.setOnErrorListener((mp,what,extra)->{
+                    if(mp==player) { stop(); refresh(); }
+                    return true;
+                });
+                startSession();
             }
-            if(player.isPlaying()) player.pause();
-            else player.start();
+            setPlaying(!player.isPlaying());
         } catch(Exception ex) {
             stop();
             status.setText("Couldn’t play this recording.");
+            refresh();
         }
-        refresh();
     }
 
     private void refresh() {
@@ -279,7 +380,7 @@ public class Reader extends Activity {
                     public void onStartTrackingTouch(SeekBar bar) {}
                     public void onProgressChanged(SeekBar bar,int time,boolean user) {}
                     public void onStopTrackingTouch(SeekBar bar) {
-                        if(f.equals(playing)) player.seekTo(bar.getProgress());
+                        if(f.equals(playing)) seek(bar.getProgress());
                     }
                 });
                 seek.postDelayed(new Runnable() {
