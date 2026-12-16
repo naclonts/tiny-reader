@@ -1,6 +1,6 @@
 # Tiny Reader
 
-Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Choose Kitten TTS 2 Nano for speed or Mini for higher quality. Both run offline with the Otis voice. Only fetching a link needs internet access.
+Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitten TTS 2 Nano runs offline with Otis and an expanded English pronunciation dictionary. Only fetching a link needs internet access.
 
 Audio is saved as 48 kbps AAC and removed after 30 days. Entries stay until you delete them. Tap **Regenerate** to recreate audio offline from a saved transcript.
 
@@ -14,4 +14,4 @@ On Linux, install JDK 17, Python 3.9+, curl, zip, Android SDK Platform 35, and B
 ./build.sh
 ```
 
-The first build downloads both models and dependencies. Install `build/TinyReader.apk` on an arm64 or x86_64 device.
+The first build downloads Nano and its dependencies. To include Mini too, run `./build.sh --with-mini`. Install `build/TinyReader.apk` on an arm64 or x86_64 device.

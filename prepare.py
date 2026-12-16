@@ -7,10 +7,14 @@ mini = "https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/8e89ae2a718ee4
 maven = "https://repo.maven.apache.org/maven2/"
 ort = maven + "com/microsoft/onnxruntime/"
 lexicon = "misaki-0.9.4-py3-none-any.whl"
-urls = {
+include_mini = "--with-mini" in sys.argv
+mini_urls = {
     "kitten_tts_2_mini.onnx": mini + "kitten_tts_2_mini.onnx",
     "mini_voices_en.npz": mini + "voices_en.npz",
     "mini_vocab.json": mini + "vocab.json",
+}
+urls = {
+    **mini_urls,
     lexicon: "https://files.pythonhosted.org/packages/82/ec/0ee4110ddb54278b8f21c40a140370ae8f687036c4edf578316602697c56/" + lexicon,
     "dict.json": hf + "g2p/cmu_misaki_us.json",
     "jsoup.jar": maven + "org/jsoup/jsoup/1.18.3/jsoup-1.18.3.jar",
@@ -20,6 +24,8 @@ urls = {
 }
 for line in Path("checksums").read_text().splitlines():
     digest, name = line.split()
+    if name in mini_urls and not include_mini:
+        continue
     if name == "desktop.jar" and "--test" not in sys.argv:
         continue
     path = cache / name
@@ -33,13 +39,16 @@ for line in Path("checksums").read_text().splitlines():
 assets = Path("build/assets")
 assets.mkdir(exist_ok=True)
 vocab = json.loads((cache/"vocab.json").read_text())
-mini_vocab = json.loads((cache/"mini_vocab.json").read_text())
-# The shared English dictionary only emits IDs from Nano's vocabulary.
-assert vocab.items() <= mini_vocab.items()
-for model, weights, voices, output in [
-    ("nano", "kitten_tts_2_nano_en.onnx", "voices_en.npz", "otis.bin"),
-    ("mini", "kitten_tts_2_mini.onnx", "mini_voices_en.npz", "mini_otis.bin"),
-]:
+models = [("nano", "kitten_tts_2_nano_en.onnx", "voices_en.npz", "otis.bin")]
+if include_mini:
+    mini_vocab = json.loads((cache/"mini_vocab.json").read_text())
+    assert vocab.items() <= mini_vocab.items()
+    models.append(("mini", "kitten_tts_2_mini.onnx", "mini_voices_en.npz", "mini_otis.bin"))
+else:
+    # A previous build may have staged the optional model.
+    for name in ("mini.onnx", "mini_otis.bin"):
+        (assets/name).unlink(missing_ok=True)
+for model, weights, voices, output in models:
     shutil.copyfile(cache/weights, assets/(model+".onnx"))
     with zipfile.ZipFile(cache/voices) as archive:
         voice = archive.read("otis.npy")

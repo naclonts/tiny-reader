@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 : "${ANDROID_JAR:=$ANDROID_HOME/platforms/android-35/android.jar}"
 if [[ -n "${ANDROID_HOME:-}" ]]; then export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"; fi
 python3 prepare.py "$@"
-if [[ "${1:-}" == --test ]]; then
+if [[ " $* " == *" --test "* ]]; then
     mkdir -p build/test
     javac -encoding UTF-8 -cp 'build/cache/*' -d build/test src/{Speech,Kitten,Clean,Numbers,Library}.java test/*.java
     java -cp 'build/test:build/cache/*' app.tinyreader.Cleanup

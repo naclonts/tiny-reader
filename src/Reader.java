@@ -30,6 +30,7 @@ public class Reader extends Activity {
     private TextView status;
     private Button read, link, pdf, clear;
     private RadioButton nano,mini;
+    private boolean miniAvailable;
     private MediaPlayer player;
     private File playing;
     private MediaSession session;
@@ -110,11 +111,17 @@ public class Reader extends Activity {
         box(options,PALE,16);
         options.setPadding(dp(6),0,dp(6),0);
         nano=modelOption("Nano · 17M");
-        mini=modelOption("Mini · 82M");
+        try {
+            List<String> bundled=Arrays.asList(getAssets().list(""));
+            miniAvailable=bundled.contains(Kitten.Model.MINI.weights) && bundled.contains(Kitten.Model.MINI.styles);
+        } catch(IOException ignored) { miniAvailable=false; }
+        mini=modelOption(miniAvailable?"Mini · 82M":"Mini · Not installed");
+        mini.setEnabled(miniAvailable);
+        if(!miniAvailable) mini.setAlpha(0.55f);
         options.addView(nano);
         options.addView(mini);
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        boolean useMini=Kitten.Model.MINI.name().equals(prefs.getString("model",""));
+        boolean useMini=miniAvailable && Kitten.Model.MINI.name().equals(prefs.getString("model",""));
         options.check((useMini?mini:nano).getId());
         options.setOnCheckedChangeListener((group,id)->{
             Kitten.Model choice=id==mini.getId() ? Kitten.Model.MINI : Kitten.Model.NANO;
@@ -216,6 +223,7 @@ public class Reader extends Activity {
             regenerating=null;
         }
         for(View v:new View[]{editor,link,pdf,clear,read,nano,mini}) {
+            if(v==mini && !miniAvailable) continue;
             v.setEnabled(!value);
             v.setAlpha(value?0.65f:1f);
         }
@@ -258,7 +266,7 @@ public class Reader extends Activity {
         if(text.isEmpty()) { status.setText("Paste text or import a document first."); return; }
         if(text.matches("https?://\\S+")) { askLink(); return; }
         if(text.length()>50000) { status.setText("Read up to 50,000 characters at a time."); return; }
-        record(text,editorSource,null,mini.isChecked()?Kitten.Model.MINI:Kitten.Model.NANO);
+        record(text,editorSource,null,miniAvailable && mini.isChecked()?Kitten.Model.MINI:Kitten.Model.NANO);
     }
 
     private void regenerate(File entry) {
@@ -266,7 +274,16 @@ public class Reader extends Activity {
         try {
             Wav.Details details=Library.details(entry);
             if(details.transcript==null) return;
-            record(details.transcript,details.source,entry,Kitten.Model.forRecording(details.model));
+            Kitten.Model model=Kitten.Model.forRecording(details.model);
+            if(model==Kitten.Model.MINI && !miniAvailable) {
+                new AlertDialog.Builder(this).setTitle("Regenerate with Nano?")
+                        .setMessage("This entry used Mini, which isn’t included in this build.")
+                        .setNegativeButton("Cancel",null)
+                        .setPositiveButton("Use Nano",(d,w)->record(details.transcript,details.source,entry,Kitten.Model.NANO))
+                        .show();
+                return;
+            }
+            record(details.transcript,details.source,entry,model);
         } catch(IllegalArgumentException e) {
             Toast.makeText(this,"This recording’s model is unavailable.",Toast.LENGTH_SHORT).show();
         } catch(IOException e) {
