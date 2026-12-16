@@ -4,6 +4,11 @@ Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitt
 
 You can lock the screen while recording. If Android stops the app, reopen it to resume from the last completed phrase. Temporary audio is removed on completion or cancellation.
 
+Tap **Play** to show the seek bar. Drag it or tap **−15 s** and **+15 s** to
+move while playing or paused. Each recording saves its place on this device
+when you switch, pause or leave the app. Tap **Resume** to return to the
+displayed time. Finished and regenerated recordings start from the beginning.
+
 Audio is saved as 48 kbps AAC and removed after 30 days. Entries stay until you delete them. Tap **Regenerate** to recreate audio offline from a saved transcript.
 
 <img src="docs/tiny-reader.png" alt="Tiny Reader editor and saved recording with a Details link" width="320">
@@ -26,8 +31,8 @@ and derives missing possessives, plurals, past tenses and -ing forms from known
 words. Remaining words use Flite 2.2's English letter-to-sound rules. These
 predictions are approximate, especially for names and non-English text.
 
-Run `./build.sh --test` to check text cleanup, pronunciation, recording and
-resume behavior, and synthesize a short sample. Add `--with-mini` to test both
+Run `./build.sh --test` to check text cleanup, pronunciation, playback,
+recording and resume behavior, and synthesize a short sample. Add `--with-mini` to test both
 models. To inspect pronunciation coverage locally after the tests, run
 
 ```sh

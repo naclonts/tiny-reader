@@ -30,6 +30,8 @@ public class Reader extends Activity {
     private boolean miniAvailable;
     private MediaPlayer player;
     private File playing;
+    private Playback playback;
+    private SharedPreferences bookmarks;
     private MediaSession session;
     private AudioFocusRequest focus;
     private final AudioAttributes speechAudio=new AudioAttributes.Builder()
@@ -130,6 +132,7 @@ public class Reader extends Activity {
 
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        bookmarks=getSharedPreferences("playback",MODE_PRIVATE);
         getWindow().setStatusBarColor(PAPER);
         getWindow().setNavigationBarColor(PAPER);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -350,8 +353,14 @@ public class Reader extends Activity {
             public void onPause() { setPlaying(false); }
             public void onStop() { stop(); refresh(); }
             public void onSeekTo(long position) { seek(position); }
+            public void onRewind() { skip(-Playback.STEP_MS); }
+            public void onFastForward() { skip(Playback.STEP_MS); }
         },timer);
-        player.setOnSeekCompleteListener(mp->{ if(mp==player) publishState(); });
+        player.setOnSeekCompleteListener(mp->{
+            if(mp!=player) return;
+            playback.seekComplete();
+            publishState();
+        });
     }
 
     // Android maps headset toggle keys to onPlay/onPause using this state.
@@ -359,13 +368,51 @@ public class Reader extends Activity {
         boolean active=player.isPlaying();
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_PLAY |
-                        PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO)
+                        PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO |
+                        PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD)
                 .setState(active ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        player.getCurrentPosition(),active ? 1f : 0f).build());
+                        playback.position(),active ? 1f : 0f).build());
     }
 
     private void seek(long position) {
-        if(player!=null) player.seekTo((int)Math.max(0,Math.min(position,player.getDuration())));
+        if(playback!=null) playback.seek(position);
+    }
+
+    private void skip(int delta) {
+        if(playback!=null) playback.skip(delta);
+    }
+
+    private void bookmark(String key,int ms) {
+        if(ms>0) bookmarks.edit().putInt(key,ms).apply();
+        else bookmarks.edit().remove(key).apply();
+    }
+
+    private void savePosition() {
+        if(playback==null) return;
+        try { playback.save(); }
+        catch(IllegalStateException ignored) { /* Keep the last checkpoint on media errors. */ }
+    }
+
+    private final Runnable checkpoint=new Runnable() {
+        public void run() {
+            savePosition();
+            timer.postDelayed(this,5000);
+        }
+    };
+
+    private void releasePlayer() {
+        timer.removeCallbacks(checkpoint);
+        playback=null;
+        if(session!=null) {
+            session.setCallback(null);
+            session.setActive(false);
+            session.release();
+            session=null;
+        }
+        if(player!=null) player.release();
+        player=null;
+        playing=null;
+        abandonFocus();
     }
 
     private void abandonFocus() {
@@ -390,16 +437,8 @@ public class Reader extends Activity {
     }
 
     private void stop() {
-        if(session!=null) {
-            session.setCallback(null);
-            session.setActive(false);
-            session.release();
-            session=null;
-        }
-        if(player!=null) player.release();
-        player=null;
-        playing=null;
-        abandonFocus();
+        savePosition();
+        releasePlayer();
     }
 
     private void setPlaying(boolean shouldPlay) {
@@ -414,8 +453,11 @@ public class Reader extends Activity {
                         return;
                     }
                     player.start();
+                    timer.postDelayed(checkpoint,5000);
                 } else {
                     player.pause();
+                    timer.removeCallbacks(checkpoint);
+                    savePosition();
                     abandonFocus();
                 }
                 publishState();
@@ -438,12 +480,22 @@ public class Reader extends Activity {
                 player.setDataSource(f.getAbsolutePath());
                 player.prepare();
                 playing=f;
-                player.setOnCompletionListener(mp->{ if(mp==player) { stop(); refresh(); } });
+                String key=Playback.key(f);
+                MediaPlayer current=player;
+                playback=new Playback(player.getDuration(),current::getCurrentPosition,
+                        ms->current.seekTo(ms,MediaPlayer.SEEK_CLOSEST),ms->bookmark(key,ms));
+                player.setOnCompletionListener(mp->{
+                    if(mp!=player) return;
+                    bookmark(key,0);
+                    releasePlayer();
+                    refresh();
+                });
                 player.setOnErrorListener((mp,what,extra)->{
-                    if(mp==player) { stop(); refresh(); }
+                    if(mp==player) { releasePlayer(); refresh(); }
                     return true;
                 });
                 startSession();
+                playback.restore(bookmarks.getInt(key,0));
             }
             setPlaying(!player.isPlaying());
         } catch(Exception ex) {
@@ -502,15 +554,68 @@ public class Reader extends Activity {
         }
     }
 
+    private void addTransport(LinearLayout card) {
+        Playback active=playback;
+        SeekBar bar=new SeekBar(this);
+        bar.setMax(player.getDuration());
+        bar.setContentDescription("Recording position");
+        bar.setMinimumHeight(dp(48));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(INK));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(INK));
+        card.addView(bar);
+        LinearLayout row=group(true);
+        TextView elapsed=label("",14,INK);
+        elapsed.setGravity(Gravity.CENTER);
+        String total=Playback.time(bar.getMax());
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean dragging;
+            public void onStartTrackingTouch(SeekBar view) { dragging=true; }
+            public void onProgressChanged(SeekBar view,int ms,boolean user) {
+                elapsed.setText(Playback.time(ms)+" / "+total);
+                if(user && !dragging && playback==active) seek(ms);
+            }
+            public void onStopTrackingTouch(SeekBar view) {
+                dragging=false;
+                if(playback==active) seek(view.getProgress());
+            }
+        });
+        Button back=button("−15 s",false,v->{
+            if(playback==active) { skip(-Playback.STEP_MS); bar.setProgress(active.position()); }
+        });
+        back.setContentDescription("Rewind 15 seconds");
+        Button ahead=button("+15 s",false,v->{
+            if(playback==active) { skip(Playback.STEP_MS); bar.setProgress(active.position()); }
+        });
+        ahead.setContentDescription("Skip forward 15 seconds");
+        row.addView(back);
+        flex(row,elapsed);
+        row.addView(ahead);
+        card.addView(row);
+        gap(card,8);
+        int position=active.position();
+        bar.setProgress(position);
+        elapsed.setText(Playback.time(position)+" / "+total);
+        bar.postDelayed(new Runnable() {
+            public void run() {
+                if(!bar.isAttachedToWindow() || active!=playback) return;
+                if(!bar.isPressed()) bar.setProgress(active.position());
+                bar.postDelayed(this,500);
+            }
+        },500);
+    }
+
     private void refresh() {
         library.removeAllViews();
         regenerationButton=null;
         File[] files=Library.scan(getFilesDir());
-        if(playing!=null && (!playing.exists() || Library.expired(playing))) stop();
+        if(playing!=null && (!playing.exists() || Library.expired(playing))) releasePlayer();
+        Set<String> stale=new HashSet<>(bookmarks.getAll().keySet());
         Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
         for(File entry:files) {
             File f=Library.audio(entry);
             boolean available=f.exists() && !Library.expired(f);
+            String key=Playback.key(f);
+            if(available) stale.remove(key);
             gap(library,10);
             LinearLayout card=group(false);
             box(card,Color.WHITE,16);
@@ -523,31 +628,14 @@ public class Reader extends Activity {
             flex(info,label(String.format(Locale.US,"%tb %<te   ·   %d:%02d",new Date(entry.lastModified()),seconds/60,seconds%60),13,MUTED));
             info.addView(label("Details  ›",14,INK));
             card.addView(info);
-            if(f.equals(playing)) {
-                SeekBar seek=new SeekBar(this);
-                seek.setMax(player.getDuration());
-                seek.setProgress(player.getCurrentPosition());
-                seek.setContentDescription("Recording position");
-                seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                    public void onStartTrackingTouch(SeekBar bar) {}
-                    public void onProgressChanged(SeekBar bar,int time,boolean user) {}
-                    public void onStopTrackingTouch(SeekBar bar) {
-                        if(f.equals(playing)) seek(bar.getProgress());
-                    }
-                });
-                seek.postDelayed(new Runnable() {
-                    public void run() {
-                        if(!seek.isAttachedToWindow() || !f.equals(playing)) return;
-                        if(!seek.isPressed()) seek.setProgress(player.getCurrentPosition());
-                        seek.postDelayed(this,500);
-                    }
-                },500);
-                card.addView(seek);
-            }
+            if(f.equals(playing)) addTransport(card);
             LinearLayout controls=group(true);
             boolean pending=entry.equals(regenerating);
             if(available) {
-                flex(controls,button(f.equals(playing)&&player.isPlaying()?"Pause":"Play",false,v->play(f)));
+                int saved=bookmarks.getInt(key,0);
+                String title=f.equals(playing) ? (player.isPlaying()?"Pause":"Play")
+                        : saved>0 ? "Resume · "+Playback.time(saved) : "Play";
+                flex(controls,button(title,false,v->play(f)));
             } else if(pending) {
                 regenerationButton=button(GenerationService.paused?"Resume":"Cancel · "+progress+"%",false,v->generate());
                 flex(controls,regenerationButton);
@@ -568,6 +656,11 @@ public class Reader extends Activity {
                     }).show()));
             card.addView(controls);
             library.addView(card);
+        }
+        if(!stale.isEmpty()) {
+            SharedPreferences.Editor edit=bookmarks.edit();
+            for(String key:stale) edit.remove(key);
+            edit.apply();
         }
         if(library.getChildCount()==0) library.addView(label("Your first recording will appear here.",15,MUTED));
     }
@@ -594,6 +687,7 @@ public class Reader extends Activity {
     }
 
     protected void onPause() {
+        savePosition();
         GenerationService.listener=null;
         timer.removeCallbacks(check);
         super.onPause();

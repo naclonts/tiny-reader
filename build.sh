@@ -6,13 +6,14 @@ if [[ -n "${ANDROID_HOME:-}" ]]; then export PATH="$ANDROID_HOME/build-tools/35.
 python3 prepare.py "$@"
 if [[ " $* " == *" --test "* ]]; then
     mkdir -p build/test
-    javac -encoding UTF-8 -cp 'build/cache/*' -d build/test src/{Speech,Kitten,Pronunciation,Clean,Numbers,Library,Pending}.java test/*.java
+    javac -encoding UTF-8 -cp 'build/cache/*' -d build/test src/{Speech,Kitten,Pronunciation,Clean,Numbers,Library,Pending,Playback}.java test/*.java
     java -cp 'build/test:build/cache/*' app.tinyreader.Cleanup
     java -cp "build/test:build/cache/*" app.tinyreader.PronunciationTest
     java -cp "build/test:build/cache/*" app.tinyreader.Recording
     java -cp 'build/test:build/cache/*' app.tinyreader.Smoke
     java -cp "build/test:build/cache/*" app.tinyreader.LibraryTest
     java -cp "build/test:build/cache/*" app.tinyreader.ResumeTest
+    java -cp "build/test:build/cache/*" app.tinyreader.PlaybackTest
 fi
 cp -r notices build/assets/
 cd build
