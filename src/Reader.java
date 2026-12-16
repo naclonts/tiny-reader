@@ -142,7 +142,7 @@ public class Reader extends Activity {
         TextView heading=label("Recordings",24,INK);
         heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
         body.addView(heading);
-        body.addView(label("Saved on this device for 30 days",14,MUTED));
+        body.addView(label("Saved on this device for one year",14,MUTED));
         library=group(false);
         body.addView(library);
         setContentView(scroll);
@@ -375,6 +375,7 @@ public class Reader extends Activity {
             content.setPadding(dp(24),dp(8),dp(24),dp(16));
             content.addView(label(details.model,16,INK));
             content.addView(label("Voice · "+details.voice,16,MUTED));
+            content.addView(label("File size · "+android.text.format.Formatter.formatFileSize(this,file.length()),16,MUTED));
             gap(content,12);
             TextView origin=label("Source",19,INK);
             origin.setTypeface(Typeface.SERIF,Typeface.BOLD);

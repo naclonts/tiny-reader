@@ -3,10 +3,11 @@ package app.tinyreader;
 import android.app.job.*;
 import android.content.*;
 import java.io.File;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.concurrent.TimeUnit;
 
 public class Expiry extends JobService {
-    static final long LIMIT=TimeUnit.DAYS.toMillis(30);
 
     static void schedule(Context c) {
         JobScheduler jobs=c.getSystemService(JobScheduler.class);
@@ -21,7 +22,10 @@ public class Expiry extends JobService {
     }
 
     static boolean expired(File f) {
-        return System.currentTimeMillis()-f.lastModified()>=LIMIT;
+        // Use the recording anniversary so a leap year doesn't shorten retention.
+        Instant expiry=Instant.ofEpochMilli(f.lastModified()).atOffset(ZoneOffset.UTC)
+                .plusYears(1).toInstant();
+        return !Instant.now().isBefore(expiry);
     }
 
     public boolean onStartJob(JobParameters job) {
