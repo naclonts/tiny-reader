@@ -1,0 +1,154 @@
+package app.tinyreader;
+
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.*;
+import java.util.regex.*;
+
+final class Pronunciation {
+    enum Source { DICTIONARY, INFLECTION, PREDICTION, LETTERS }
+    static final class Result {
+        final Source source;
+        final byte[] phones;
+        Result(Source source,byte[] phones) { this.source=source; this.phones=phones; }
+    }
+
+    private static final Pattern TOKEN=Pattern.compile("(?:[A-Z]\\.){2,}+|[a-zA-Z]++(?:'[a-zA-Z]++)*+|[;:,.!?]");
+    private static final Pattern INITIALS=Pattern.compile(
+            "US|UN|EU|UK|AI|ITV|ID|TV|PR|CEO|CTO|CFO|CIA|FBI|USA|PDF|URL|DNA|RNA|ISBN|ISSN"
+            +"|(?i:https?|www|html)|[BCDFGHJKLMNPQRSTVWXZ]{2,6}");
+    private final Map<String,byte[]> words=new HashMap<>(340000);
+    private final ByteBuffer trees;
+
+    Pronunciation(InputStream dictionary,byte[] rules) throws IOException {
+        trees=ByteBuffer.wrap(rules);
+        try(DataInputStream in=new DataInputStream(new BufferedInputStream(dictionary))) {
+            int n;
+            while((n=in.read())!=-1) {
+                byte[] key=new byte[n], value=new byte[in.readUnsignedByte()];
+                in.readFully(key);
+                in.readFully(value);
+                words.put(new String(key,StandardCharsets.UTF_8),value);
+            }
+        }
+    }
+
+    static String normalize(String text) {
+        return Normalizer.normalize(text,Normalizer.Form.NFKD)
+                .replaceAll("\\p{M}","").replace("\u00ad","").replace("\u200b","")
+                .replace('’','\'').replace('‘','\'').replace('ʼ','\'')
+                .replace("ø","o").replace("Ø","O").replace("ł","l").replace("Ł","L")
+                .replace("ß","ss").replace("æ","ae").replace("Æ","AE")
+                .replace("œ","oe").replace("Œ","OE").replace("đ","d").replace("Đ","D")
+                .replaceAll("\\b(?i:cf)\\.","compare")
+                .replaceAll("\\b(?i:e\\.g)\\.","for example")
+                .replaceAll("\\b(?i:i\\.e)\\.","that is")
+                .replaceAll("\\bMs\\.(?=\\s+[A-Z])","Miz")
+                .replaceAll("\\b(Mr|Mrs|Dr)\\.(?=\\s+[A-Z])","$1")
+                .replaceAll("\\bSt\\.(?=\\s+[A-Z])","Saint")
+                .replaceAll("\\bvol\\.(?=\\s+\\w)","volume")
+                .replaceAll("\\bpp\\.(?=\\s+\\w)","pages");
+    }
+
+    static Matcher tokens(String normalized) { return TOKEN.matcher(normalized); }
+
+    Result lookup(String token) {
+        String word=token.toLowerCase(Locale.US);
+        if(token.indexOf('.')>=0 || INITIALS.matcher(token).matches())
+            return spell(word);
+        byte[] exact=words.get(word);
+        if(exact!=null) return new Result(Source.DICTIONARY,exact);
+        if(word.endsWith("'s") && word.indexOf('\'')==word.length()-2) {
+            Result base=lookup(token.substring(0,token.length()-2));
+            return new Result(base.source==Source.DICTIONARY ? Source.INFLECTION : base.source,
+                    plural(base.phones));
+        }
+        // Common British spellings with a US dictionary equivalent.
+        if(word.endsWith("isation")) {
+            byte[] american=words.get(word.substring(0,word.length()-7)+"ization");
+            if(american!=null) return new Result(Source.DICTIONARY,american);
+        }
+        byte[] derived=inflect(word);
+        if(derived!=null) return new Result(Source.INFLECTION,derived);
+        if(token.length()<=4 && token.equals(token.toUpperCase(Locale.US))) return spell(word);
+        byte[] phones=predict(word.replace("'",""));
+        return phones.length==0 ? spell(word) : new Result(Source.PREDICTION,phones);
+    }
+
+    private Result spell(String word) {
+        ByteArrayOutputStream letters=new ByteArrayOutputStream();
+        for(int i=0;i<word.length() && letters.size()<200;i++) {
+            byte[] letter=words.get("@"+word.charAt(i));
+            if(letter!=null) letters.write(letter,0,letter.length);
+        }
+        return new Result(Source.LETTERS,letters.toByteArray());
+    }
+
+    // Final sounds, not the spelling, determine the suffix. IDs are from the
+    // pinned Kitten vocab.json shared by Nano and Mini.
+    private static final int P=58,T=62,K=53,F=48,TH=119,S=61,SH=131,CH=133,
+            Z=68,ZH=147,J=82,D=46,REDUCED=177,IH=102,NG=112;
+
+    private static byte[] append(byte[] stem,int... suffix) {
+        byte[] result=Arrays.copyOf(stem,stem.length+suffix.length);
+        for(int i=0;i<suffix.length;i++) result[stem.length+i]=(byte)suffix[i];
+        return result;
+    }
+
+    private static byte[] plural(byte[] stem) {
+        switch(stem[stem.length-1]&255) {
+            case S: case SH: case CH: case Z: case ZH: case J: return append(stem,REDUCED,Z);
+            case P: case T: case K: case F: case TH: return append(stem,S);
+            default: return append(stem,Z);
+        }
+    }
+
+    private byte[] inflect(String word) {
+        int n=word.length();
+        if(n<4) return null;
+        if(word.endsWith("s") && !word.endsWith("ss")) {
+            byte[] stem=null;
+            if(word.endsWith("ies")) stem=words.get(word.substring(0,n-3)+"y");
+            if(stem==null) stem=words.get(word.substring(0,n-1));
+            if(stem==null && word.endsWith("es")) stem=words.get(word.substring(0,n-2));
+            if(stem!=null) return plural(stem);
+        }
+        boolean past=word.endsWith("ed");
+        if(!past && !word.endsWith("ing")) return null;
+        String root=word.substring(0,n-(past?2:3));
+        if(root.length()<2) return null;
+        byte[] stem=null;
+        if(past && root.endsWith("i")) stem=words.get(root.substring(0,root.length()-1)+"y");
+        if(stem==null) stem=words.get(root);
+        if(stem==null) stem=words.get(root+"e");
+        int last=root.length()-1;
+        if(stem==null && root.charAt(last)==root.charAt(last-1)) stem=words.get(root.substring(0,last));
+        if(stem==null) return null;
+        if(!past) return append(stem,IH,NG);
+        switch(stem[stem.length-1]&255) {
+            case T: case D: return append(stem,REDUCED,D);
+            case P: case K: case F: case TH: case S: case SH: case CH: return append(stem,T);
+            default: return append(stem,D);
+        }
+    }
+
+    // See compile_lts in prepare.py. Each letter starts at its own tree root.
+    // A signed displacement selects a neighboring letter, # marks the boundary.
+    byte[] predict(String word) {
+        String context="00#"+word+"#00";
+        ByteArrayOutputStream phones=new ByteArrayOutputStream();
+        for(int i=0;i<word.length() && phones.size()<200;i++) {
+            int state=trees.getChar(2*(word.charAt(i)-'a'));
+            int node=52+6*state;
+            while(trees.get(node)!=0) {
+                char neighbor=context.charAt(i+3+trees.get(node));
+                state=trees.getChar(node+(neighbor==trees.get(node+1)?2:4));
+                node=52+6*state;
+            }
+            phones.write(trees.array(),node+2,trees.get(node+1));
+        }
+        return phones.toByteArray();
+    }
+}

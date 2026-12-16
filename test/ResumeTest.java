@@ -27,6 +27,9 @@ public class ResumeTest {
         };
         String text=String.join("",Collections.nCopies(15000,"青\nA"));
         Pending request=Pending.create(files,null,text,"PDF · file.pdf",Kitten.Model.NANO);
+        // An older build may have left audio with different phrase boundaries.
+        Files.write(new File(request.dir,"0.pcm").toPath(),new byte[]{80,0,0});
+        check(request.savedPercent()==0);
         try {
             request.render(engine,(pcm,p)->{ if(p==60) throw new InterruptedIOException(); },()->false);
             throw new AssertionError("Expected interruption");

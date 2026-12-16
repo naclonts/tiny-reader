@@ -14,6 +14,8 @@ mini_urls = {
     "mini_vocab.json": mini + "vocab.json",
 }
 urls = {
+    **{name: "https://raw.githubusercontent.com/festvox/flite/v2.2/lang/cmulex/" + name
+       for name in ("cmu_lts_model.c", "cmu_lts_model.h", "cmu_lts_rules.c")},
     **mini_urls,
     lexicon: "https://files.pythonhosted.org/packages/82/ec/0ee4110ddb54278b8f21c40a140370ae8f687036c4edf578316602697c56/" + lexicon,
     "dict.json": hf + "g2p/cmu_misaki_us.json",
@@ -74,3 +76,54 @@ with (assets/"words.bin").open("ab") as f:
     for i, phones in enumerate(letters.replace("ɫ","l").replace("ʤ","dʒ").split()):
         ids = bytes(vocab[p] for p in phones)
         f.write(bytes([2,len(ids),64,97+i])+ids)
+
+# Compile Flite's English letter-to-sound decision trees. Only the compact
+# lookup data ships on the phone. No native Flite library or C compiler.
+def kitten_phone(phone):
+    sounds = {
+        "aa":"ɑ", "ae":"æ", "ah":"ʌ", "ao":"ɔ", "aw":"W", "ax":"ə",
+        "ay":"I", "eh":"ɛ", "er":"ɜɹ", "ey":"A", "ih":"ɪ", "iy":"i",
+        "ow":"O", "oy":"Y", "uh":"ʊ", "uw":"u", "ch":"ʧ", "dh":"ð",
+        "g":"ɡ", "hh":"h", "jh":"ʤ", "ng":"ŋ", "r":"ɹ", "sh":"ʃ",
+        "th":"θ", "y":"j", "zh":"ʒ",
+    }
+    if phone == "er0":
+        return "əɹ"
+    if phone[-1].isdigit():
+        return ("ˈ" if phone.endswith("1") else "") + sounds[phone[:-1]]
+    return sounds.get(phone, phone)
+
+def compile_lts():
+    import struct
+    rules = (cache/"cmu_lts_rules.c").read_text()
+    labels = re.findall(r'"([^"]+)"', rules.split("cmu_lts_phone_table")[1].split("};")[0])
+    leaves = [b""]
+    assert labels[0] == "epsilon"
+    for label in labels[1:]:
+        phones = "".join(kitten_phone(p) for p in label.split("-"))
+        leaves.append(bytes(vocab[p] for p in phones))
+    header = (cache/"cmu_lts_model.h").read_text()
+    states = {key: int(lo,16) + 256*int(hi,16) for key,lo,hi in
+              re.findall(r"#define (LTS_STATE_\w+) (0x\w+),(0x\w+)", header)}
+    # 26 roots followed by six-byte nodes. Branches test one of the three
+    # letters on either side. Leaves contain up to four output token IDs.
+    data = bytearray(struct.pack(">26H", *(states["LTS_STATE_"+c+"_0"] for c in "abcdefghijklmnopqrstuvwxyz")))
+    for line in (cache/"cmu_lts_model.c").read_text().splitlines():
+        if not re.match(r"\s*\d+,", line):
+            continue
+        fields = [s.strip() for s in line.split(",")]
+        feature = int(fields[0])
+        if feature == 0:  # trailing sentinel
+            break
+        if feature == 255:
+            ids = leaves[int(fields[1])]
+            assert len(ids) <= 4
+            data.extend(struct.pack(">BB4s", 0, len(ids), ids))
+        else:
+            assert 1 <= feature <= 6
+            offset = feature - 4 if feature <= 3 else feature - 3
+            data.extend(struct.pack(">bcHH", offset, fields[1][1].encode(), states[fields[2]], states[fields[3]]))
+    assert len(data) == 52 + 6 * (max(states.values()) + 1)
+    (assets/"lts.bin").write_bytes(data)
+
+compile_lts()

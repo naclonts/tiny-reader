@@ -17,3 +17,27 @@ On Linux, install JDK 17, Python 3.9+, curl, zip, Android SDK Platform 35, and B
 ```
 
 The first build downloads Nano and its dependencies. To include Mini too, run `./build.sh --with-mini`. Install `build/TinyReader.apk` on an arm64 or x86_64 device.
+
+## Pronunciation
+
+Nano and Mini share an offline English pronunciation pipeline. It recognizes
+initialisms like US and PDF, looks up words in the Kitten and Misaki dictionaries,
+and derives missing possessives, plurals, past tenses and -ing forms from known
+words. Remaining words use Flite 2.2's English letter-to-sound rules. These
+predictions are approximate, especially for names and non-English text.
+
+Run `./build.sh --test` to check text cleanup, pronunciation, recording and
+resume behavior, and synthesize a short sample. Add `--with-mini` to test both
+models. To inspect pronunciation coverage locally after the tests, run
+
+```sh
+java -cp 'build/test:build/cache/*' app.tinyreader.PronunciationTest transcript.txt
+```
+
+Use UTF-8 text, with form feeds between pages to exercise PDF cleanup.
+The report prints token counts and lists predicted and spelled words. The
+app does not log them.
+
+Regenerate saved recordings to hear the new pronunciations. Reimport a PDF
+to apply updated text extraction. A recording interrupted before this update
+will restart from its saved transcript because phrase boundaries have changed.

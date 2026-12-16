@@ -69,10 +69,13 @@ final class Pending {
         clear(dir);
     }
 
-    private File phrase(int i) { return new File(dir,i+".pcm"); }
+    // Phrase boundaries depend on the tokenizer and pronunciation lengths.
+    // Re-render older pending requests instead of replaying mismatched audio.
+    private static final String PCM_PREFIX="v2-";
+    private File phrase(int i) { return new File(dir,PCM_PREFIX+i+".pcm"); }
 
     int savedPercent() {
-        String[] parts=dir.list((folder,name)->name.endsWith(".pcm"));
+        String[] parts=dir.list((folder,name)->name.startsWith(PCM_PREFIX) && name.endsWith(".pcm"));
         if(parts==null || parts.length==0) return 0;
         try(FileInputStream in=new FileInputStream(phrase(parts.length-1))) {
             return Math.max(0,Math.min(99,in.read()));

@@ -3,7 +3,6 @@ package app.tinyreader;
 import ai.onnxruntime.*;
 import java.io.*;
 import java.nio.*;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.*;
 
@@ -27,22 +26,15 @@ final class Kitten implements Speech {
 
     private final Model model;
     interface Assets { InputStream open(String name) throws IOException; }
-    private final Map<String,byte[]> words = new HashMap<>(340000);
+    private final Pronunciation pronunciation;
     private final FloatBuffer styles;
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession session;
 
     Kitten(Assets assets,Model model,ByteBuffer weights) throws Exception {
         this.model=model;
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(assets.open("words.bin")))) {
-            int n;
-            while ((n=in.read()) != -1) {
-                byte[] key = new byte[n], value = new byte[in.readUnsignedByte()];
-                in.readFully(key);
-                in.readFully(value);
-                words.put(new String(key,StandardCharsets.UTF_8),value);
-            }
-        }
+        byte[] rules=read(assets,"lts.bin");
+        pronunciation=new Pronunciation(assets.open("words.bin"),rules);
         styles = ByteBuffer.wrap(read(assets,model.styles)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
             options.setIntraOpNumThreads(2);
@@ -70,11 +62,8 @@ final class Kitten implements Speech {
     }
 
     public void speakFrom(String text,int completed,Sink sink) throws Exception {
-        String normalized = java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}","").replace('’','\'').toLowerCase(Locale.US);
-        normalized = normalized.replace("ø","o").replace("ł","l").replace("ß","ss")
-                .replace("æ","ae").replace("œ","oe").replace("đ","d");
-        Matcher match = Pattern.compile("[a-z]+(?:'[a-z]+)*|[;:,.!?]").matcher(normalized);
+        String normalized=Pronunciation.normalize(text);
+        Matcher match=Pronunciation.tokens(normalized);
         List<Long> ids = new ArrayList<>();
         int phrase=0;
         while (match.find()) {
@@ -84,17 +73,7 @@ final class Kitten implements Speech {
                 if (ids.isEmpty()) continue;
                 ids.add((long)punctuation+1);
             } else {
-                byte[] phones = words.get(word);
-                if (phones == null) {
-                    // Spell unknown names and abbreviations using letter pronunciations.
-                    ByteArrayOutputStream letters = new ByteArrayOutputStream();
-                    for (char c : word.toCharArray()) {
-                        byte[] letter = words.get("@"+c);
-                        if (letter != null) letters.write(letter);
-                        if (letters.size()>200) break;
-                    }
-                    phones = letters.toByteArray();
-                }
+                byte[] phones=pronunciation.lookup(word).phones;
                 if (!ids.isEmpty()) ids.add(16L);
                 for (byte p : phones) ids.add((long)(p & 255));
             }

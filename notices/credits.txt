@@ -17,3 +17,8 @@ https://jsoup.org/
 Misaki 0.9.4 by hexgrad (Apache 2.0)
 https://github.com/hexgrad/misaki
 English lexicon entries filtered, lowercased and encoded as Kitten phoneme IDs.
+
+Flite 2.2 by Carnegie Mellon University (see flite.txt)
+https://github.com/festvox/flite/tree/v2.2/lang/cmulex
+Modified for Tiny Reader: the English letter-to-sound trees are repacked
+as binary nodes with Kitten phoneme IDs in place of ARPAbet labels.
