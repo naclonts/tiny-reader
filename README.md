@@ -28,6 +28,11 @@ Paste text, tap **Fetch link** or choose **Open PDF**. Pick a model and tap
 add another recording right away. Each keeps its own text, source and model.
 Tiny Reader processes them one at a time in the order you added them.
 
+**Fetch link** imports a single HTTPS page, including older documents that
+use line breaks between paragraphs. Check the imported character count and
+review the text before queuing. Fetch the link again if a previous import
+missed part of the page. **Regenerate** uses the transcript already saved.
+
 You can keep listening while the queue runs. When a recording is ready,
 tap **Play** in the app. Allow notifications to get an alert for each recording
 in the background. Tapping the alert opens that recording without playing it.

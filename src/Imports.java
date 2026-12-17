@@ -8,7 +8,6 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import com.tom_roush.pdfbox.io.MemoryUsageSetting;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
 import com.tom_roush.pdfbox.text.PDFTextStripper;
-import org.jsoup.Jsoup;
 import java.net.*;
 import java.io.*;
 import java.util.*;
@@ -41,7 +40,7 @@ final class Imports {
                     if(data.size()+n>5000000) throw new IOException("Page exceeds 5 MB.");
                     data.write(block,0,n);
                 }
-                String text=Clean.web(Jsoup.parse(new ByteArrayInputStream(data.toByteArray()),null,url));
+                String text=Clean.web(data.toByteArray(),url);
                 // Preserve the original address even when the server redirects.
                 return new Imports(text,target.toExternalForm());
             }

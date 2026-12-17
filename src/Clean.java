@@ -1,25 +1,58 @@
 package app.tinyreader;
 
+import org.jsoup.Jsoup;
 import org.jsoup.nodes.*;
+import org.jsoup.select.NodeVisitor;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 import java.util.*;
 
 final class Clean {
+    static String web(byte[] html,String url) throws IOException {
+        Document doc=Jsoup.parse(new ByteArrayInputStream(html),null,url);
+        // HTML treats Latin-1 as Windows-1252, including curly quotes and dashes.
+        if(StandardCharsets.ISO_8859_1.equals(doc.charset()))
+            doc=Jsoup.parse(new ByteArrayInputStream(html),"windows-1252",url);
+        return web(doc);
+    }
+
+    private static final Pattern COOKIE_NOTICE=Pattern.compile(
+            "we use cookies|accept all cookies|manage cookie preferences",Pattern.CASE_INSENSITIVE);
+
     static String web(Document doc) {
-        doc.select("header nav, nav, footer, aside, script, style, form, iframe, noscript, svg, button, " +
+        doc.select("nav, footer, aside, script, style, form, iframe, noscript, template, svg, button, " +
                 "[hidden], [aria-hidden=true], [role=dialog], [role=navigation], [role=banner], " +
                 "[class~=(?i)cookie|consent|newsletter|paywall|footnote|advertisement|share-buttons], " +
                 "[id~=(?i)cookie|consent|footnote], sup:matches(^\\s*\\[?\\d+\\]?\\s*$), a[href^=#cite_note]").remove();
         Element main = doc.selectFirst("article");
         if (main==null) main=doc.selectFirst("main, [role=main]");
         if (main==null) main=doc.body();
-        StringBuilder text = new StringBuilder();
-        for (Element e : main.select("h1,h2,h3,h4,p,li,blockquote")) {
-            if (e.select("p,li").size() > (e.is("p,li") ? 1 : 0)) continue;
-            String s=e.text();
-            if (!s.matches("(?i).*(we use cookies|accept all cookies|manage cookie preferences).*"))
-                text.append(s).append("\n\n");
-        }
-        return citations(text.length()==0 ? main.text() : text.toString());
+        // Visit each text node once. Older books mix headings with bare prose
+        // separated by <br>, while modern articles often nest several blocks.
+        StringBuilder text=new StringBuilder();
+        main.traverse(new NodeVisitor() {
+            final StringBuilder line=new StringBuilder();
+
+            private void flush() {
+                if(line.length()==0) return;
+                String value=line.toString().trim();
+                line.setLength(0);
+                if(!value.isEmpty() && !COOKIE_NOTICE.matcher(value).find())
+                    text.append(value).append("\n\n");
+            }
+
+            public void head(Node node,int depth) {
+                if(node instanceof TextNode) line.append(((TextNode)node).text());
+                else if(node instanceof Element && (((Element)node).isBlock() || node.normalName().equals("br")))
+                    flush();
+            }
+
+            public void tail(Node node,int depth) {
+                if(depth==0 || (node instanceof Element && ((Element)node).isBlock())) flush();
+            }
+        });
+        return citations(text.toString());
     }
 
     static String citations(String text) {

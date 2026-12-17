@@ -250,7 +250,7 @@ public class Reader extends Activity {
                     else {
                         editor.setText(imported.text);
                         editorSource=imported.source;
-                        setBusy(false,"Review the text before reading.");
+                        setBusy(false,String.format("%,d characters imported. Review before queuing.",imported.text.length()));
                     }
                 });
             } catch(Exception ex) {
