@@ -319,10 +319,39 @@ public class Reader extends Activity {
     private void updateProgress() {
         Pending job=GenerationService.current;
         if(job==null || progress==null) return;
-        String state=job.cancelled?"Cancelling…":GenerationService.percent==0?"Preparing…":
-                "Recording · "+GenerationService.percent+"%";
+        String state=job.cancelled?"Cancelling…":job.paused?"Pausing…":GenerationService.percent==0?
+                "Preparing…":"Recording · "+GenerationService.percent+"%";
         progress.setText(job.model.label+" · "+state);
         progressBar.setProgress(GenerationService.percent);
+    }
+
+    private void pauseRecording(Pending job,boolean pause) {
+        try { GenerationService.setPaused(this,job,pause); }
+        catch(IOException e) { Toast.makeText(this,"Couldn’t save queue. Check storage.",Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void move(Pending job,int index) {
+        try { GenerationService.move(job,index); }
+        catch(IOException e) { Toast.makeText(this,"Couldn’t save order. Check storage.",Toast.LENGTH_SHORT).show(); }
+    }
+
+    private Button grip(LinearLayout list,View card,Pending job,int index,int count) {
+        Button handle=button("≡",false,v->{
+            // Also offer tap and keyboard controls when dragging isn't convenient.
+            PopupMenu menu=new PopupMenu(this,v);
+            if(index>1) menu.getMenu().add("Move to top").setOnMenuItemClickListener(i->{move(job,0);return true;});
+            if(index>0) menu.getMenu().add("Move up").setOnMenuItemClickListener(i->{move(job,index-1);return true;});
+            if(index<count-1) menu.getMenu().add("Move down").setOnMenuItemClickListener(i->{move(job,index+1);return true;});
+            if(index<count-2) menu.getMenu().add("Move to bottom").setOnMenuItemClickListener(i->{move(job,count-1);return true;});
+            menu.show();
+        });
+        handle.setContentDescription("Reorder "+Library.title(job.target)+", "+(index+1)+" of "+count);
+        handle.setTextSize(28);
+        handle.setPadding(0,0,0,0);
+        handle.setBackground(null);
+        handle.setTextColor(MUTED);
+        handle.setOnTouchListener(new QueueDrag(scroll,list,card,destination->move(job,destination)));
+        return handle;
     }
 
     private void syncGeneration() {
@@ -332,54 +361,82 @@ public class Reader extends Activity {
         List<Pending> jobs=GenerationService.queue();
         if(!jobs.isEmpty()) {
             gap(queue,10);
+            LinearLayout header=group(true);
             TextView heading=label("Queue · "+jobs.size(),22,INK);
             heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
-            queue.addView(heading);
-        }
-        for(Pending job:jobs) {
-            gap(queue,8);
-            LinearLayout card=group(false);
-            box(card,Color.WHITE,16);
-            card.setPadding(dp(14),dp(8),dp(14),dp(12));
-            String title=Library.title(job.target);
-            LinearLayout row=group(true);
-            LinearLayout info=group(false);
-            TextView name=label(title,17,INK);
-            name.setMaxLines(2);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            info.addView(name);
-            TextView state=label(job.model.label+" · Waiting",14,MUTED);
-            info.addView(state);
-            flex(row,info);
-            card.addView(row);
-            if(job==GenerationService.current) {
-                progress=state;
-                progressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-                progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(INK));
-                progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(PALE));
-                card.addView(progressBar,-1,dp(8));
-                updateProgress();
-            } else if(job.failed) {
-                state.setText(job.model.label+" · Paused");
-                row=group(true);
-                card.addView(row);
-                Button retry=button("Retry",false,v->{
-                    try { GenerationService.retry(this,job); }
-                    catch(IOException e) { status.setText("Couldn’t resume recording. Check storage."); }
-                });
-                retry.setContentDescription("Retry "+title);
-                flex(row,retry);
+            flex(header,heading);
+            boolean anyRunning=false;
+            int count=0;
+            for(Pending job:jobs) if(!job.failed && !job.cancelled) {
+                count++;
+                if(!job.paused) anyRunning=true;
             }
-            Button cancel=button("Cancel",false,v->{
-                try { GenerationService.cancel(job); }
-                catch(IOException e) { status.setText("Couldn’t cancel recording."); }
-            });
-            cancel.setEnabled(!job.cancelled);
-            cancel.setContentDescription("Cancel "+title);
-            row.addView(cancel);
-            queue.addView(card);
+            if(count>1) {
+                boolean pause=anyRunning;
+                Button all=button(pause?"Pause all":"Resume all",false,v->pauseRecording(null,pause));
+                all.setEnabled(pause || GenerationService.current==null);
+                header.addView(all);
+            }
+            queue.addView(header);
+            LinearLayout list=group(false);
+            queue.addView(list);
+            for(int i=0;i<jobs.size();i++) addJob(list,jobs.get(i),i,jobs.size());
         }
         refresh();
+    }
+
+    private void addJob(LinearLayout list,Pending job,int index,int count) {
+        boolean active=job==GenerationService.current;
+        boolean stopping=active && (job.cancelled || job.paused);
+        LinearLayout slot=group(false);
+        slot.setPadding(0,dp(8),0,0);
+        list.addView(slot);
+        LinearLayout card=group(false);
+        slot.addView(card);
+        box(card,Color.WHITE,16);
+        card.setPadding(dp(14),dp(8),dp(14),dp(12));
+        String title=Library.title(job.target);
+        LinearLayout row=group(true);
+        LinearLayout info=group(false);
+        TextView name=label(title,17,INK);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(name);
+        String state=job.failed?"Needs retry":job.paused?"Paused":"Waiting";
+        if(job.progress>0) state+=" · "+job.progress+"%";
+        TextView detail=label(job.model.label+" · "+state,14,MUTED);
+        info.addView(detail);
+        flex(row,info);
+        if(count>1) row.addView(grip(list,slot,job,index,count),dp(48),dp(48));
+        card.addView(row);
+        if(active) {
+            progress=detail;
+            progressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(INK));
+            progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(PALE));
+            card.addView(progressBar,-1,dp(8));
+            updateProgress();
+        }
+        gap(card,6);
+        LinearLayout controls=group(true);
+        String action=job.failed?"Retry":job.paused?"Resume":"Pause";
+        Button toggle=button(action,false,v->{
+            if(job.failed) {
+                try { GenerationService.retry(this,job); }
+                catch(IOException e) { status.setText("Couldn’t resume recording. Check storage."); }
+            } else pauseRecording(job,!job.paused);
+        });
+        toggle.setContentDescription(action+" "+title);
+        toggle.setEnabled(!stopping);
+        flex(controls,toggle);
+        Button cancel=button("Cancel",false,v->{
+            try { GenerationService.cancel(job); }
+            catch(IOException e) { status.setText("Couldn’t cancel recording."); }
+        });
+        cancel.setEnabled(!stopping);
+        cancel.setContentDescription("Cancel "+title);
+        flex(controls,cancel);
+        card.addView(controls);
     }
 
     @Override protected void onNewIntent(Intent intent) {

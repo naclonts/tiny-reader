@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.os.Looper;
 import android.widget.*;
+import android.view.*;
 import java.io.*;
 import java.nio.file.Files;
 import java.util.*;
@@ -88,6 +89,127 @@ public class GenerationServiceTest {
         await(()->GenerationService.queue().isEmpty());
         assertTrue(Pending.load(files).isEmpty());
         assertTrue(Library.audio(retry.target).exists());
+    }
+
+    @Test public void pauseYieldsToNextAndResumeDoesNotInterruptIt() throws Exception {
+        GenerationService.resume(service);
+        Pending longJob=add("Long");
+        Pending middle=add("Middle");
+        Pending shortJob=add("Short");
+        service.onStartCommand(null,0,1);
+        await(()->service.attempts.size()==1);
+        GenerationService.move(shortJob,0);
+        assertSame(longJob,GenerationService.current);
+        GenerationService.setPaused(service,longJob,true);
+        service.permits.release();
+        await(()->service.attempts.size()==2);
+        assertSame(shortJob,GenerationService.current);
+        assertTrue(longJob.paused);
+        assertFalse(longJob.failed);
+        assertFalse(longJob.output.exists());
+        assertFalse(Library.audio(longJob.target).exists());
+        assertNull(shadowOf(notifications).getNotification(Library.audio(longJob.target).getName(),21));
+        GenerationService.setPaused(service,longJob,false);
+        assertSame(shortJob,GenerationService.current);
+        service.permits.release(3);
+        await(()->GenerationService.queue().isEmpty());
+        assertEquals(Arrays.asList("Long","Short","Long","Middle"),service.attempts);
+        assertTrue(Library.audio(longJob.target).exists());
+        assertTrue(Library.audio(middle.target).exists());
+    }
+
+    @Test public void pauseAllAndSortSurviveRestart() throws Exception {
+        GenerationService.resume(service);
+        Pending first=add("First");
+        Pending second=add("Second");
+        Pending third=add("Third");
+        service.onStartCommand(null,0,1);
+        await(()->service.attempts.size()==1);
+        GenerationService.setPaused(service,null,true);
+        service.permits.release();
+        await(()->GenerationService.current==null);
+        assertTrue(shadowOf(service).isStoppedBySelf());
+        GenerationService.move(third,0);
+        ReflectionHelpers.setStaticField(GenerationService.class,"loaded",false);
+        GenerationService.resume(service);
+        assertNull(GenerationService.current);
+        List<Pending> queue=GenerationService.queue();
+        assertEquals(3,queue.size());
+        assertEquals(third.target,queue.get(0).target);
+        assertEquals(first.target,queue.get(1).target);
+        assertEquals(second.target,queue.get(2).target);
+        for(Pending item:queue) assertTrue(item.paused && !item.failed);
+        GenerationService.setPaused(service,null,false);
+        service.permits.release(3);
+        service.onStartCommand(null,0,2);
+        await(()->queue.isEmpty());
+        assertEquals(Arrays.asList("First","Third","First","Second"),service.attempts);
+    }
+
+    @Test public void unexpectedServiceStopKeepsManualPauses() throws Exception {
+        GenerationService.resume(service);
+        Pending first=add("First");
+        Pending held=add("Held");
+        add("Last");
+        GenerationService.setPaused(service,held,true);
+        service.onStartCommand(null,0,1);
+        await(()->service.attempts.size()==1);
+        service.onDestroy();
+        service=Robolectric.buildService(FakeService.class).create().get();
+        service.permits.release(2);
+        service.onStartCommand(null,0,2);
+        await(()->GenerationService.current==null);
+        assertEquals(Arrays.asList("First","Last"),service.attempts);
+        assertTrue(Library.audio(first.target).exists());
+        assertEquals(1,GenerationService.queue().size());
+        Pending paused=GenerationService.queue().get(0);
+        assertTrue(paused.paused);
+        assertEquals(held.target,paused.target);
+        GenerationService.cancel(paused);
+        assertTrue(Pending.load(files).isEmpty());
+    }
+
+    private static void touch(View handle,int action,float y) {
+        MotionEvent event=MotionEvent.obtain(0,0,action,10,y,0);
+        assertTrue(handle.dispatchTouchEvent(event));
+        event.recycle();
+    }
+
+    @Test public void dragAWaitingCardAndPauseFromTheEditor() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        PlaybackService player=Robolectric.buildService(PlaybackService.class).create().get();
+        shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,PlaybackService.class),
+                player.onBind(new Intent()));
+        ActivityController<Reader> activity=Robolectric.buildActivity(Reader.class).setup();
+        Reader reader=activity.get();
+        Pending first=add("First");
+        Pending second=add("Second");
+        Pending third=add("Third");
+        LinearLayout queue=ReflectionHelpers.getField(reader,"queue");
+        shadowOf(Looper.getMainLooper()).idle();
+        ArrayList<View> found=new ArrayList<>();
+        queue.findViewsWithText(found,"Reorder Third",View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        View handle=found.get(0);
+        touch(handle,MotionEvent.ACTION_DOWN,10);
+        touch(handle,MotionEvent.ACTION_MOVE,-1000);
+        touch(handle,MotionEvent.ACTION_CANCEL,-1000);
+        assertEquals(Arrays.asList(first,second,third),GenerationService.queue());
+        touch(handle,MotionEvent.ACTION_DOWN,10);
+        touch(handle,MotionEvent.ACTION_MOVE,-1000);
+        touch(handle,MotionEvent.ACTION_UP,-1000);
+        assertEquals(Arrays.asList(third,first,second),GenerationService.queue());
+        assertSame(first,GenerationService.current);
+        found.clear();
+        queue.findViewsWithText(found,"Pause Third",View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        found.get(0).performClick();
+        assertTrue(third.paused);
+        service.permits.release(2);
+        service.onStartCommand(null,0,1);
+        await(()->GenerationService.current==null);
+        assertEquals(Arrays.asList("First","Second"),service.attempts);
+        GenerationService.cancel(third);
+        activity.pause().stop().destroy();
+        player.onDestroy();
     }
 
     @Test public void stickyRestartRestoresQueueWithoutNotifications() throws Exception {

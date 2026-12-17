@@ -38,12 +38,27 @@ public class ResumeTest {
         } catch(InterruptedIOException expected) {}
         check(rendered.equals(Arrays.asList(0,1,2)));
         Files.write(new File(request.dir,"phrase.tmp").toPath(),new byte[]{1,2});
+        Files.write(request.output.toPath(),new byte[]{1});
+        Pending.saveQueue(Arrays.asList(second,request),Collections.singleton(request));
+        // Simulate a lost process during the next order change.
+        File staging=new File(files,"queue.tmp");
+        Files.write(staging.toPath(),new byte[]{1,2});
+        Pending later=Pending.create(files,null,"New article","Pasted text",Kitten.Model.NANO);
+        List<Pending> restoredQueue=Pending.load(files);
+        check(restoredQueue.size()==3 && restoredQueue.get(0).target.equals(second.target));
+        check(restoredQueue.get(1).paused && restoredQueue.get(1).progress==60);
+        check(!request.output.exists() && !new File(request.dir,"phrase.tmp").exists());
+        check(restoredQueue.get(2).target.equals(later.target) && !restoredQueue.get(2).paused);
+        later.discard();
+        Pending.saveQueue(Arrays.asList(request,second),Collections.emptySet());
         List<Pending> queue=Pending.load(files);
         check(queue.size()==2);
         Pending resumed=queue.get(0),waiting=queue.get(1);
         check(waiting.target.equals(second.target) && waiting.model==Kitten.Model.MINI);
         check(waiting.savedPercent()==0 && waiting.text().equals(text));
-        check(resumed.savedPercent()==60);
+        check(resumed.savedPercent()==60 && !resumed.paused);
+        // A damaged tail must not cost us any of the first three phrases.
+        Files.write(new File(resumed.dir,"v2-3.pcm").toPath(),new byte[]{80,1});
         check(resumed.text().equals(text) && resumed.source.equals(request.source));
         check(resumed.model==request.model && resumed.target.equals(request.target));
         resumed.render(engine,resumed.text(),(pcm,p)->{

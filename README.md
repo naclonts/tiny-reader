@@ -26,7 +26,7 @@ creates a new key. Uninstalling an older build erases its recordings and transcr
 Paste text, tap **Fetch link** or choose **Open PDF**. Pick a model and tap
 **Add to queue**. The editor clears once the request is saved, so you can
 add another recording right away. Each keeps its own text, source and model.
-Tiny Reader processes them one at a time in the order you added them.
+Tiny Reader records one item at a time, starting with the first available item in the queue.
 
 **Fetch link** imports a single HTTPS page, including older documents that
 use line breaks between paragraphs. Check the imported character count and
@@ -37,13 +37,31 @@ You can keep listening while the queue runs. When a recording is ready,
 tap **Play** in the app. Allow notifications to get an alert for each recording
 in the background. Tapping the alert opens that recording without playing it.
 
-Locking the screen is fine. If Android stops the app, reopen it to resume
-from the last completed phrase. **Cancel** removes just that item. If an item
-fails, the queue continues. Tap **Retry** to resume it.
+### Managing the queue
+
+- Drag the **≡** handle to reorder recordings, or tap it for move options.
+  Changing the order leaves the current recording running.
+- **Pause** keeps an item’s progress and lets the next available one start.
+  **Resume** returns the item to its place in the queue. To fit in a short
+  article, move it to the top, pause the long recording, then resume the
+  long one once the short one starts.
+- **Pause all** holds the current and waiting recordings, even across a
+  restart. Tap **Resume all** or resume just one. New items can still run.
+- **Cancel** discards that item’s progress. If an item fails, the queue
+  continues. Tap **Retry** to try the failed item again.
+
+You can lock the screen while recording. After a phone restart, reopen Tiny
+Reader. It restores your queue order and leaves manually paused items paused.
+For interrupted recordings it rebuilds the AAC file from saved audio, then
+generates only the remaining phrases. The percentage may hold steady while
+it processes the saved audio.
+
+### Storage and playback
 
 There’s no character limit on recordings. Long documents take more time,
 memory and storage. Allow about 173 MB of temporary space per hour of audio
-for the active recording. This space is freed on completion or cancellation.
+for each unfinished recording, including paused ones. This space is freed on
+completion or cancellation.
 To check the installed version, scroll to the bottom of **Recordings**.
 
 Playback continues when you switch apps or lock your screen. Use Android’s

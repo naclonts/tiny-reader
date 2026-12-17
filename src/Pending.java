@@ -3,7 +3,9 @@ package app.tinyreader;
 import java.io.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -15,7 +17,8 @@ final class Pending {
     final String source;
     final Kitten.Model model;
     boolean failed;
-    volatile boolean cancelled;
+    volatile boolean cancelled,paused;
+    volatile int progress;
 
     private Pending(File dir,File target,boolean regenerate,String source,Kitten.Model model) {
         this.dir=dir;
@@ -25,6 +28,14 @@ final class Pending {
         this.model=model;
         output=new File(dir,"output.part");
         failed=new File(dir,"failed").exists();
+    }
+
+    // The data is synced before rename. Also flush the renamed directory entry
+    // on filesystems that support opening a directory as a channel.
+    private static void syncDirectory(File folder) {
+        try(FileChannel channel=FileChannel.open(folder.toPath())) {
+            channel.force(true);
+        } catch(IOException | UnsupportedOperationException ignored) { }
     }
 
     private static File[] folders(File files) throws IOException {
@@ -64,6 +75,8 @@ final class Pending {
                 out.getFD().sync();
             }
             if(!tmp.renameTo(new File(dir,"request"))) throw new IOException("Cannot persist request");
+            syncDirectory(dir);
+            syncDirectory(files);
             return new Pending(dir,target,previous!=null,source,model);
         } catch(IOException e) {
             clear(dir);
@@ -86,15 +99,55 @@ final class Pending {
     }
 
     static synchronized List<Pending> load(File files) throws IOException {
-        List<Pending> jobs=new ArrayList<>();
+        Map<String,Pending> remaining=new LinkedHashMap<>();
         for(File dir:folders(files)) {
             if(!new File(dir,"request").exists()) { clear(dir); continue; }
             Pending job=read(dir);
             // A crash after publication must never duplicate a recording.
             if(Library.audio(job.target).exists()) clear(dir);
-            else jobs.add(job);
+            else {
+                // Only renamed phrase files are checkpoints. The muxer must start afresh.
+                job.output.delete();
+                new File(dir,"phrase.tmp").delete();
+                job.progress=job.savedPercent();
+                remaining.put(dir.getName(),job);
+            }
         }
+        List<Pending> jobs=new ArrayList<>();
+        File order=new File(files,"queue");
+        if(remaining.isEmpty()) order.delete();
+        else if(order.exists()) {
+            for(String line:Files.readAllLines(order.toPath(),StandardCharsets.UTF_8)) {
+                boolean paused=line.startsWith("-");
+                Pending job=remaining.remove(paused?line.substring(1):line);
+                if(job==null) continue; // Completed or cancelled since the last edit.
+                job.paused=paused;
+                jobs.add(job);
+            }
+        }
+        // New requests are durable independently of the last queue edit.
+        jobs.addAll(remaining.values());
         return jobs;
+    }
+
+    // A single atomic snapshot keeps Pause all and reorders intact across restarts.
+    // Each line names a request directory. A leading minus means manually paused.
+    static void saveQueue(List<Pending> jobs,Set<Pending> paused) throws IOException {
+        if(jobs.isEmpty()) return;
+        File files=jobs.get(0).dir.getParentFile();
+        File tmp=new File(files,"queue.tmp");
+        try(FileOutputStream out=new FileOutputStream(tmp)) {
+            for(Pending job:jobs) {
+                if(paused.contains(job)) out.write('-');
+                out.write(job.dir.getName().getBytes(StandardCharsets.UTF_8));
+                out.write('\n');
+            }
+            out.getFD().sync();
+        }
+        Files.move(tmp.toPath(),new File(files,"queue").toPath(),
+                StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        syncDirectory(files);
+        for(Pending job:jobs) job.paused=paused.contains(job);
     }
 
     void setFailed(boolean value) throws IOException {
@@ -139,8 +192,14 @@ final class Pending {
             check(cancelled);
             File file=phrase(completed++);
             try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
-                int percent=in.readUnsignedByte();
-                byte[] bytes=new byte[(int)file.length()-1];
+                int percent=in.read();
+                long size=file.length()-1;
+                if(percent<0 || percent>100 || size<=0 || (size&1)!=0 || size>Integer.MAX_VALUE) {
+                    // Rebuild from the first damaged checkpoint, keeping the valid prefix.
+                    completed--;
+                    break;
+                }
+                byte[] bytes=new byte[(int)size];
                 in.readFully(bytes);
                 short[] pcm=new short[bytes.length/2];
                 ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm);
@@ -160,6 +219,8 @@ final class Pending {
                 out.getFD().sync();
             }
             if(!tmp.renameTo(phrase(next[0]++))) throw new IOException("Cannot save progress");
+            syncDirectory(dir);
+            progress=Math.min(99,percent);
             sink.write(pcm,percent);
         });
     }

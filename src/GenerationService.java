@@ -44,16 +44,19 @@ public class GenerationService extends Service {
 
     private static void restore(Context context) throws IOException {
         if(loaded) return;
-        jobs.addAll(Pending.load(context.getFilesDir()));
+        List<Pending> restored=Pending.load(context.getFilesDir());
+        current=null;
+        jobs.clear();
+        jobs.addAll(restored);
         loaded=true;
     }
 
     private static boolean selectNext() {
         if(current!=null) return true;
         for(Pending job:jobs) {
-            if(job.failed) continue;
+            if(job.failed || job.paused) continue;
             current=job;
-            percent=job.savedPercent();
+            percent=job.progress;
             return true;
         }
         return false;
@@ -80,6 +83,39 @@ public class GenerationService extends Service {
         update();
     }
 
+    private static Set<Pending> pausedJobs() {
+        Set<Pending> paused=new HashSet<>();
+        for(Pending job:jobs) if(job.paused) paused.add(job);
+        return paused;
+    }
+
+    // A null selection applies to all runnable entries. Keep failures on explicit Retry.
+    static void setPaused(Context context,Pending selection,boolean pause) throws IOException {
+        Set<Pending> paused=pausedJobs();
+        for(Pending job:jobs) {
+            if(selection!=null && job!=selection) continue;
+            // The worker must observe a pause before it can be resumed.
+            if(job.cancelled || job.failed || (job==current && job.paused)) continue;
+            if(pause) paused.add(job);
+            else paused.remove(job);
+        }
+        Pending.saveQueue(jobs,paused);
+        start(context);
+        update();
+    }
+
+    static void move(Pending job,int destination) throws IOException {
+        int from=jobs.indexOf(job);
+        if(from<0 || destination<0 || destination>=jobs.size() || from==destination) return;
+        List<Pending> order=new ArrayList<>(jobs);
+        order.remove(from);
+        order.add(destination,job);
+        Pending.saveQueue(order,pausedJobs());
+        jobs.clear();
+        jobs.addAll(order);
+        update();
+    }
+
     static void retry(Context context,Pending job) throws IOException {
         if(!job.failed || !jobs.contains(job)) return;
         job.setFailed(false);
@@ -90,6 +126,7 @@ public class GenerationService extends Service {
 
     static void cancel(Pending job) throws IOException {
         if(!jobs.contains(job)) return;
+        if(job==current && job.paused) return;
         if(job==current) job.cancelled=true;
         else {
             job.discard();
@@ -188,7 +225,7 @@ public class GenerationService extends Service {
     private void progress(Pending job,int value) {
         main.post(()->{
             int progress=Math.min(99,value);
-            if(destroyed || job.cancelled || current!=job || progress<=percent) return;
+            if(destroyed || job.cancelled || job.paused || current!=job || progress<=percent) return;
             percent=progress;
             getSystemService(NotificationManager.class).notify(ID,notification());
             if(wake!=null && !wake.isHeld()) wake.acquire(TimeUnit.HOURS.toMillis(6));
@@ -198,16 +235,16 @@ public class GenerationService extends Service {
 
     long synthesize(Pending job,String text) throws Exception {
         try(Speech engine=new Kitten(getAssets()::open,job.model,mapWeights(job.model))) {
-            return Aac.generate(engine,job,text,()->job.cancelled || destroyed,p->progress(job,p));
+            return Aac.generate(engine,job,text,()->job.cancelled || job.paused || destroyed,p->progress(job,p));
         }
     }
 
     private void run(Pending job) {
         try {
-            if(job.cancelled || destroyed) throw new CancellationException();
+            if(job.cancelled || job.paused || destroyed) throw new CancellationException();
             String text=job.text();
             long seconds=synthesize(job,text);
-            if(job.cancelled || destroyed || Thread.currentThread().isInterrupted()) throw new CancellationException();
+            if(job.cancelled || job.paused || destroyed || Thread.currentThread().isInterrupted()) throw new CancellationException();
             File audio=Library.publishTo(job.target,job.regenerate,job.output,seconds,
                     new Wav.Details(job.model.description(),"Otis",job.source,text));
             try { job.discard(); } catch(IOException ignored) { }
@@ -226,12 +263,13 @@ public class GenerationService extends Service {
         }
     }
 
-    private void finish(Pending job,File audio,boolean retry) {
+    private void finish(Pending job,File audio,boolean interrupted) {
         if(destroyed || job!=current) return;
-        if(retry) {
+        if(!interrupted) jobs.remove(job);
+        else if(!job.paused) {
             try { job.setFailed(true); }
             catch(IOException e) { job.failed=true; }
-        } else jobs.remove(job);
+        }
         current=null;
         task=null;
         if(audio!=null) {
@@ -256,8 +294,10 @@ public class GenerationService extends Service {
         destroyed=true;
         if(task!=null) {
             task.cancel(true);
-            if(current!=null) current.failed=true;
+            // The OS can recreate this service without killing the process.
+            // Reload the same disk checkpoints as a cold start, without failing the job.
             current=null;
+            loaded=false;
             update();
         }
         releaseWake();
