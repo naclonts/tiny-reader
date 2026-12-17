@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f6ef">
+<title>Tiny Reader · Android download</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#153e34;--paper:#f6f6ef;--muted:#4c675e;--lime:#e3f79f;--line:#ccd6cb}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.5 system-ui,sans-serif}
+.wrap{width:min(1120px,89%);margin:auto}
+header,.brand,.download,.samples,footer,.sample,header a{display:flex;align-items:center}
+header,footer{justify-content:space-between;padding:23px 0;border-bottom:1px solid var(--line)}
+.brand{gap:12px;font:bold 1.65rem Georgia,serif;letter-spacing:-.04em}
+.mark{width:44px;height:44px;border-radius:13px;background:var(--ink)}
+a{color:inherit;text-underline-offset:4px}
+header a{gap:9px;text-decoration:none;font-size:.95rem;font-weight:600}
+header a:hover{text-decoration:underline}
+main{display:grid;grid-template-columns:1.1fr 1fr;align-items:center;gap:3%;padding:clamp(32px,6vh,74px) 0}
+.eyebrow{letter-spacing:.13em;text-transform:uppercase;font-weight:700;font-size:.88rem;color:var(--muted)}
+h1{font:normal clamp(4rem,7.6vw,7.4rem)/.99 Georgia,serif;letter-spacing:-.063em;margin:18px 0 24px}
+h1 em{color:#39715a}
+p{max-width:29em;margin:0;color:var(--muted);font-size:clamp(1.1rem,1.6vw,1.27rem);line-height:1.55}
+.download{background:var(--ink);color:white;padding:18px 30px;gap:14px;justify-content:center;font-size:1.15rem;text-decoration:none;font-weight:650;border-radius:14px;width:fit-content;margin-top:30px}
+.download:hover{background:#275848}
+.download svg{color:var(--lime)}
+.meta{font-size:.92rem;margin:10px 0 0;color:var(--muted)}
+.phone{position:relative;isolation:isolate;display:grid;place-items:center}
+.phone:before{position:absolute;content:"";width:100%;aspect-ratio:1;z-index:-2;background:var(--lime);border-radius:50%}
+.phone img{width:min(63%,292px);height:auto;border:8px solid #193c33;border-radius:36px;box-shadow:0 25px 42px -16px #123a3150}
+.listen{margin-top:32px;border-top:1px solid var(--line);padding-top:23px;max-width:455px}
+.listen strong{font-size:1rem;font-weight:600}
+.samples{margin-top:12px;gap:12px;flex-wrap:wrap}
+button{color:inherit;font:inherit;cursor:pointer}
+button.download{border:none}
+.download:disabled{cursor:progress;background:#416258}
+[hidden]{display:none!important}
+progress{width:100%;height:12px;accent-color:var(--ink);margin-top:18px}
+.transfer{max-width:455px}
+#status{font-size:.95rem;margin-top:10px}
+#status:empty{margin:0}
+.sample{border:1px solid #aec2b5;border-radius:100px;padding:9px 19px;gap:10px;font-weight:600;background:none}
+.sample:hover,.sample[aria-pressed=true]{background:#dfebdc}
+.sample i{width:12px;height:14px;background:var(--ink);clip-path:polygon(0 0,100% 50%,0 100%)}
+.sample[aria-pressed=true] i{clip-path:polygon(0 0,35% 0,35% 100%,65% 100%,65% 0,100% 0,100% 100%,0 100%)}
+details{border-top:1px solid var(--line);padding:20px 0}
+summary{cursor:pointer;font-weight:600}
+details p{margin:14px 0;font-size:1rem;max-width:58em}
+code{overflow-wrap:anywhere}
+footer{border-top:1px solid var(--line);border-bottom:0;font-size:.9rem;color:var(--muted);gap:16px}
+@media(max-width:740px){
+.wrap{width:88%}header{padding:16px 0}.brand{font-size:1.35rem}.mark{width:36px;height:36px;border-radius:10px}
+main{grid-template-columns:1fr;gap:40px;padding:42px 0}h1{font-size:clamp(3.65rem,14vw,5.7rem)}.download{width:100%}.meta{text-align:center;font-size:.85rem}.phone{max-width:420px;margin:auto;width:100%}.phone img{width:72%}.listen{margin-top:27px}.sample{padding:9px 16px}footer{flex-wrap:wrap}
+}
+</style>
+<div class="wrap">
+<header><div class="brand"><svg class="mark" viewBox="0 0 96 96" aria-hidden="true"><path d="M24 43v10M36 33v30M48 23v50M60 36v24M72 43v10" stroke="#E3F79F" stroke-width="6" stroke-linecap="round"/></svg>Tiny Reader</div>
+<a href="https://github.com/naclonts/tiny-reader"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18"/></svg>GitHub</a></header>
+<main>
+<section>
+<div class="eyebrow">Android 8+ &nbsp; · &nbsp; Version @VERSION@</div>
+<h1>Read with<br><em>your ears.</em></h1>
+<p>Turn articles, PDFs and pasted text into audio on your phone. See why a recording stopped and retry from the last saved phrase.</p>
+<div class="transfer">
+<button class="download" id="start"><svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v13m-5-5 5 5 5-5M3 16v4q0 1 1 1h16q1 0 1-1v-4"/></svg><span>Download APK</span></button>
+<a class="download" id="save" download="TinyReader-@VERSION@-verified.apk" hidden>Save APK</a>
+<progress hidden aria-label="Verified download progress" id="progress" value="0"></progress>
+<div id="status" role="status"></div>
+<noscript>Open this page in Chrome with JavaScript enabled to verify your download.</noscript>
+<div class="meta">@MB@ MB &nbsp; · &nbsp; Resumable download with SHA-256 checks</div>
+</div>
+<div class="listen"><strong>Hear Otis on both models</strong>
+<div class="samples"><button class="sample" data-model="nano" aria-pressed="false"><i></i>Nano</button><button class="sample" data-model="mini" aria-pressed="false"><i></i>Mini</button></div>
+<div role="status" id="message"></div></div>
+</section>
+<div class="phone"><img src="reader.png" width="824" height="2450" alt="Tiny Reader showing a recording ready to play and two queued recordings"></div>
+</main>
+<details><summary>Installing on Android</summary>
+<p>Keep this page open while it checks each part. When the file is ready, tap <b>Save APK</b>. If you lose your connection, tap <b>Resume download</b>. This browser can reuse verified parts while they remain in its storage.</p>
+<p>Open the downloaded APK on an arm64 or x86_64 device running Android 8 or later. If Android asks for permission, allow this browser to install the app. You can turn that permission back off afterward.</p>
+<p>Updating from this page? Choose Update to keep your recordings. If Android reports a signing conflict, stop. Uninstalling or clearing app data erases saved progress. This build uses a debug signing key.</p>
+<p>APK SHA-256<br><code>@SHA@</code></p>
+</details>
+<footer><span>Tiny Reader &nbsp; · &nbsp; v@VERSION@</span><a href="https://github.com/naclonts/tiny-reader#recording-and-playback">Recording and playback guide</a></footer>
+</div>
+<script>
+const player=new Audio(), message=document.getElementById('message');
+let selected;
+function reset(){if(selected) selected.setAttribute('aria-pressed','false');selected=null}
+player.onended=reset;
+document.querySelectorAll('.sample').forEach(button=>button.onclick=async()=>{
+ const stop=selected===button;
+ player.pause();reset();message.textContent='';
+ if(stop)return;
+ selected=button;button.setAttribute('aria-pressed','true');
+ player.src=button.dataset.model+'.wav';
+ try{await player.play()}catch(e){if(e.name!=='AbortError'){reset();message.textContent='Couldn’t play the sample. Please try again.'}}
+});
+</script>
+
+<script>
+const {size,chunk,hashes}=@MANIFEST@;
+const start=document.querySelector('#start'), save=document.querySelector('#save');
+const progress=document.querySelector('#progress'), statusText=document.querySelector('#status');
+const cacheName='tiny-reader-@SHA@';
+const pieces=new Array(hashes.length);
+progress.max=size;
+let verified=0, cache;
+
+async function valid(blob,index) {
+    if (blob.size!==Math.min(chunk,size-index*chunk)) return false;
+    const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+    const hex=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    return hex===hashes[index];
+}
+
+async function getPart(index) {
+    const url='parts/'+hashes[index]+'.bin';
+    if (cache) {
+        const cached=await cache.match(url).catch(()=>null);
+        if (cached) {
+            const part=await cached.blob().catch(()=>null);
+            if (part && await valid(part,index)) return part;
+        }
+    }
+    for (let attempt=0;attempt<5;attempt++) {
+        if (attempt) await new Promise(resolve=>setTimeout(resolve,500*2**(attempt-1)));
+        const controller=new AbortController();
+        const timer=setTimeout(()=>controller.abort(),45000);
+        try {
+            const response=await fetch(url,{cache:'no-store',signal:controller.signal});
+            if (!response.ok) continue;
+            const part=await response.blob();
+            if (!await valid(part,index)) continue;
+            if (cache) await cache.put(url,new Response(part)).catch(()=>{});
+            return part;
+        } catch (error) {
+            // A dropped connection can also interrupt the body after a 200 response.
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    throw new Error('Part unavailable');
+}
+
+start.onclick=async()=>{
+    if (!window.crypto?.subtle) {
+        statusText.textContent='Open this link in Chrome over HTTPS to verify your download.';
+        return;
+    }
+    start.disabled=true;
+    start.querySelector('span').textContent='Downloading…';
+    progress.hidden=false;
+    statusText.textContent='Checking for saved parts…';
+    let next=0, stopped=false;
+    async function worker() {
+        while (!stopped && next<hashes.length) {
+            const index=next++;
+            if (pieces[index]) continue;
+            try {
+                const part=await getPart(index);
+                pieces[index]=part;
+                verified+=part.size;
+                progress.value=verified;
+                statusText.textContent=Math.floor(verified/size*100)+'% verified · Keep this page open';
+            } catch (error) {
+                stopped=true;
+            }
+        }
+    }
+    try {
+        try { cache=await caches.open(cacheName); } catch (error) { /* In-memory only. */ }
+        await Promise.all([worker(),worker(),worker()]);
+        if (stopped || verified!==size) throw new Error('Incomplete download');
+        // Every immutable Blob has been checked against its position in the manifest.
+        // Joining them in order avoids a second full-size buffer on mobile.
+        const apk=new Blob(pieces,{type:'application/vnd.android.package-archive'});
+        if (apk.size!==size) throw new Error('Unexpected size');
+        save.href=URL.createObjectURL(apk);
+        start.hidden=progress.hidden=true;
+        save.hidden=false;
+        statusText.textContent='All '+hashes.length+' parts verified. Tap Save APK, then open the file and choose Update.';
+        save.focus({preventScroll:true});
+    } catch (error) {
+        start.disabled=false;
+        start.querySelector('span').textContent='Resume download';
+        statusText.textContent='Download interrupted. Check your connection and resume to retry the missing parts.';
+    }
+};
+save.onclick=()=>{
+    statusText.textContent='Open TinyReader-@VERSION@-verified.apk in Downloads and choose Update. If nothing saves, open this page in Chrome.';
+    if (cache) caches.delete(cacheName).catch(()=>{});
+};
+</script>
+</html>

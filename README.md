@@ -12,6 +12,16 @@ Open `TinyReader.apk` on an arm64 or x86_64 device running Android 8 or later.
 If Android prompts you, allow the browser or file manager to install the app.
 You can turn that permission off afterward.
 
+If you're using the Tiny Reader download page, open it in Chrome, tap
+**Download APK**, and keep the tab open. Tap **Save APK** once every part
+has been verified. Open the file ending in `-verified.apk` and choose
+**Update**. You can discard incomplete APKs from Downloads without
+uninstalling Tiny Reader.
+
+If the connection drops, tap **Resume download**. After a reload, tap
+**Download APK** again in the same browser. The page rechecks any parts
+still in the browser cache before downloading the missing ones.
+
 To get a fresh APK from GitHub, a maintainer can open
 [Build Android APK](https://github.com/naclonts/tiny-reader/actions/workflows/android.yml),
 choose **Run workflow** on `main`, and wait for the tests to pass.
@@ -112,6 +122,21 @@ On Linux, install JDK 17, Python 3.9+, curl, zip, Android SDK Platform 35, and B
 
 The first build downloads both models and their dependencies. The signed
 APK is written to `build/TinyReader.apk`.
+
+### Optional download page
+
+Run `./build.sh --test` to build the signed APK and voice samples, then run
+`python3 download/build.py`. Serve only `build/download/` over HTTPS or on
+localhost so the browser can use Web Crypto. Keep access private for
+private builds. The page checks each 2 MiB part against its SHA-256 digest
+and assembles the original signed APK in order on the device. The full
+file digest is listed under **Installing on Android**.
+
+With Python Playwright and Chromium installed, run `python3 test/download.py`
+to simulate a truncated part, a corrupt part and a connection failure.
+The test reloads the page and compares the saved APK with the signed build.
+
+### Android tests
 
 After building, run `./test/android/run.sh` with Maven, JDK 17 and unzip
 to exercise the queue, notifications and background playback under Robolectric on Android 14 and 15.
