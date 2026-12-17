@@ -37,6 +37,12 @@ public class ResumeTest {
             throw new AssertionError("Expected interruption");
         } catch(InterruptedIOException expected) {}
         check(rendered.equals(Arrays.asList(0,1,2)));
+        // Losing the encoder after a successful checkpoint must retain that phrase.
+        check(request.savedPhrases==3 && request.stage==Failure.Stage.ENCODE);
+        request.fail(Failure.describe(request.stage,
+                new IOException("private text",new IOException("ENOSPC: /private/file")),1234));
+        check(request.failure.contains("Not enough storage") && !request.failure.contains("private"));
+        check(request.failure.contains("Encoding audio"));
         Files.write(new File(request.dir,"phrase.tmp").toPath(),new byte[]{1,2});
         Files.write(request.output.toPath(),new byte[]{1});
         Pending.saveQueue(Arrays.asList(second,request),Collections.singleton(request));
@@ -57,6 +63,17 @@ public class ResumeTest {
         check(waiting.target.equals(second.target) && waiting.model==Kitten.Model.MINI);
         check(waiting.savedPercent()==0 && waiting.text().equals(text));
         check(resumed.savedPercent()==60 && !resumed.paused);
+        check(resumed.failed() && resumed.failure.equals(request.failure));
+        resumed.clearFailure();
+        check(!resumed.failed() && resumed.savedPhrases==3);
+        // Failure during replay must not reset or double count saved phrases.
+        try {
+            resumed.render(engine,resumed.text(),(pcm,p)->{ throw new IOException("Encoder error"); },()->false);
+            throw new AssertionError("Expected replay failure");
+        } catch(IOException expected) {}
+        check(resumed.stage==Failure.Stage.RESTORE && resumed.savedPhrases==3);
+        check(rendered.size()==3);
+        check(Failure.describe(Failure.Stage.MODEL,new OutOfMemoryError(),1).contains("Not enough memory"));
         // A damaged tail must not cost us any of the first three phrases.
         Files.write(new File(resumed.dir,"v2-3.pcm").toPath(),new byte[]{80,1});
         check(resumed.text().equals(text) && resumed.source.equals(request.source));

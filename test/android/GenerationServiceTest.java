@@ -30,7 +30,10 @@ public class GenerationServiceTest {
         @Override long synthesize(Pending job,String text) throws Exception {
             attempts.add(text);
             if(!permits.tryAcquire(10,TimeUnit.SECONDS)) throw new IOException("Test timeout");
-            if(text.equals("Retry me") && Collections.frequency(attempts,text)==1) throw new IOException();
+            if(text.equals("Retry me") && Collections.frequency(attempts,text)==1) {
+                job.stage=Failure.Stage.SAVE;
+                throw new IOException("ENOSPC private transcript");
+            }
             Files.write(job.output.toPath(),new byte[]{1,2,3});
             return 8;
         }
@@ -82,13 +85,54 @@ public class GenerationServiceTest {
         assertFalse(Library.audio(first.target).exists());
         assertTrue(Library.audio(last.target).exists());
         assertEquals(Collections.singletonList(retry),GenerationService.queue());
-        assertTrue(Pending.load(files).get(0).failed);
+        Pending failed=Pending.load(files).get(0);
+        assertTrue(failed.failed());
+        assertTrue(failed.failure.contains("Not enough storage"));
+        assertTrue(failed.failure.contains("Saving a phrase"));
+        assertFalse(failed.failure.contains("private transcript"));
         GenerationService.retry(service,retry);
         service.permits.release();
         service.onStartCommand(new Intent(),0,2);
         await(()->GenerationService.queue().isEmpty());
         assertTrue(Pending.load(files).isEmpty());
         assertTrue(Library.audio(retry.target).exists());
+    }
+
+    @Test public void olderFailureShowsProgressAndRetriesInPlace() throws Exception {
+        Pending job=Pending.create(files,null,"Long recording",Wav.PASTED,Kitten.Model.NANO);
+        File checkpoint=new File(job.dir,"v2-0.pcm");
+        byte[] pcm=new byte[1+2*Kitten.SAMPLE_RATE*3];
+        pcm[0]=48;
+        Files.write(checkpoint.toPath(),pcm);
+        assertTrue(new File(job.dir,"failed").createNewFile());
+        PlaybackService player=Robolectric.buildService(PlaybackService.class).create().get();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(service,PlaybackService.class),player.onBind(new Intent()));
+        ActivityController<Reader> activity=Robolectric.buildActivity(Reader.class).setup();
+        Reader reader=activity.get();
+        assertNull(GenerationService.current);
+        LinearLayout queue=ReflectionHelpers.getField(reader,"queue");
+        ArrayList<View> found=new ArrayList<>();
+        queue.findViewsWithText(found,"Why it stopped",View.FIND_VIEWS_WITH_TEXT);
+        found.get(0).performClick();
+        AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        TextView details=dialog.findViewById(android.R.id.message);
+        await(()->details.getText().toString().contains("Saved audio"));
+        String message=details.getText().toString();
+        assertTrue(message.contains("0h 00m 03s"));
+        assertTrue(message.contains("Reason unavailable"));
+        assertTrue(message.contains("1 saved phrase") && message.contains("48%"));
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(checkpoint.exists());
+        assertFalse(GenerationService.current.failed());
+        assertEquals(0,GenerationService.restorePercent);
+        service.permits.release();
+        service.onStartCommand(null,0,1);
+        await(()->GenerationService.queue().isEmpty());
+        assertTrue(Library.audio(job.target).exists());
+        activity.pause().stop().destroy();
+        player.onDestroy();
     }
 
     @Test public void pauseYieldsToNextAndResumeDoesNotInterruptIt() throws Exception {
@@ -105,7 +149,7 @@ public class GenerationServiceTest {
         await(()->service.attempts.size()==2);
         assertSame(shortJob,GenerationService.current);
         assertTrue(longJob.paused);
-        assertFalse(longJob.failed);
+        assertFalse(longJob.failed());
         assertFalse(longJob.output.exists());
         assertFalse(Library.audio(longJob.target).exists());
         assertNull(shadowOf(notifications).getNotification(Library.audio(longJob.target).getName(),21));
@@ -138,7 +182,7 @@ public class GenerationServiceTest {
         assertEquals(third.target,queue.get(0).target);
         assertEquals(first.target,queue.get(1).target);
         assertEquals(second.target,queue.get(2).target);
-        for(Pending item:queue) assertTrue(item.paused && !item.failed);
+        for(Pending item:queue) assertTrue(item.paused && !item.failed());
         GenerationService.setPaused(service,null,false);
         service.permits.release(3);
         service.onStartCommand(null,0,2);

@@ -24,6 +24,7 @@ public class GenerationService extends Service {
     private static boolean loaded;
     static Pending current;
     static int percent;
+    static int restorePercent=-1;
     static File completed;
     interface Listener {
         void changed();
@@ -54,9 +55,10 @@ public class GenerationService extends Service {
     private static boolean selectNext() {
         if(current!=null) return true;
         for(Pending job:jobs) {
-            if(job.failed || job.paused) continue;
+            if(job.failed() || job.paused) continue;
             current=job;
             percent=job.progress;
+            restorePercent=job.savedPhrases>0 ? 0 : -1;
             return true;
         }
         return false;
@@ -72,7 +74,7 @@ public class GenerationService extends Service {
         try {
             context.startForegroundService(new Intent(context,GenerationService.class));
         } catch(RuntimeException e) {
-            current.failed=true;
+            current.fail(Failure.describe(Failure.Stage.START,e,current.dir.getUsableSpace()));
             current=null;
         }
     }
@@ -95,7 +97,7 @@ public class GenerationService extends Service {
         for(Pending job:jobs) {
             if(selection!=null && job!=selection) continue;
             // The worker must observe a pause before it can be resumed.
-            if(job.cancelled || job.failed || (job==current && job.paused)) continue;
+            if(job.cancelled || job.failed() || (job==current && job.paused)) continue;
             if(pause) paused.add(job);
             else paused.remove(job);
         }
@@ -117,8 +119,8 @@ public class GenerationService extends Service {
     }
 
     static void retry(Context context,Pending job) throws IOException {
-        if(!job.failed || !jobs.contains(job)) return;
-        job.setFailed(false);
+        if(!job.failed() || !jobs.contains(job)) return;
+        job.clearFailure();
         job.cancelled=false;
         start(context);
         update();
@@ -151,11 +153,13 @@ public class GenerationService extends Service {
     }
 
     private Notification notification() {
+        int value=restorePercent>=0 ? restorePercent : percent;
         return new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("Tiny Reader · Creating audio")
-                .setContentText(percent==0?"Preparing recording…":percent+"% complete")
-                .setProgress(100,percent,percent==0)
+                .setContentText(restorePercent>=0 ? "Rebuilding saved audio · "+value+"%" :
+                        percent==0?"Preparing recording…":percent+"% complete")
+                .setProgress(100,value,value==0)
                 .setContentIntent(openReader(null)).setOnlyAlertOnce(true).setOngoing(true).build();
     }
 
@@ -195,7 +199,7 @@ public class GenerationService extends Service {
             next();
             return task==null ? START_NOT_STICKY : START_STICKY;
         } catch(IOException | RuntimeException e) {
-            if(current!=null) current.failed=true;
+            if(current!=null) current.fail(Failure.describe(Failure.Stage.START,e,current.dir.getUsableSpace()));
             current=null;
             stop();
             update();
@@ -223,10 +227,14 @@ public class GenerationService extends Service {
     }
 
     private void progress(Pending job,int value) {
+        int rebuilding=job.stage==Failure.Stage.RESTORE && job.savedPhrases>0 ?
+                (int)(100L*job.replayed/job.savedPhrases) : -1;
         main.post(()->{
+            if(destroyed || job.cancelled || job.paused || current!=job) return;
             int progress=Math.min(99,value);
-            if(destroyed || job.cancelled || job.paused || current!=job || progress<=percent) return;
-            percent=progress;
+            if(rebuilding==restorePercent && progress<=percent) return;
+            restorePercent=rebuilding;
+            percent=Math.max(percent,progress);
             getSystemService(NotificationManager.class).notify(ID,notification());
             if(wake!=null && !wake.isHeld()) wake.acquire(TimeUnit.HOURS.toMillis(6));
             if(listener!=null) listener.progress();
@@ -242,34 +250,41 @@ public class GenerationService extends Service {
     private void run(Pending job) {
         try {
             if(job.cancelled || job.paused || destroyed) throw new CancellationException();
+            job.stage=Failure.Stage.READ;
             String text=job.text();
+            job.stage=Failure.Stage.MODEL;
             long seconds=synthesize(job,text);
             if(job.cancelled || job.paused || destroyed || Thread.currentThread().isInterrupted()) throw new CancellationException();
+            job.stage=Failure.Stage.PUBLISH;
             File audio=Library.publishTo(job.target,job.regenerate,job.output,seconds,
                     new Wav.Details(job.model.description(),"Otis",job.source,text));
             try { job.discard(); } catch(IOException ignored) { }
-            main.post(()->finish(job,audio,false));
-        } catch(Exception e) {
+            main.post(()->finish(job,audio,null));
+        } catch(Exception | OutOfMemoryError e) {
+            long free=job.dir.getUsableSpace();
             job.output.delete();
+            new File(job.dir,"phrase.tmp").delete();
             if(destroyed) return;
+            Throwable cause=e;
             if(job.cancelled) {
                 try {
                     job.discard();
-                    main.post(()->finish(job,null,false));
+                    main.post(()->finish(job,null,null));
                     return;
-                } catch(IOException ignored) { }
+                } catch(IOException ex) {
+                    job.stage=Failure.Stage.CANCEL;
+                    cause=ex;
+                }
             }
-            main.post(()->finish(job,null,true));
+            String failure=job.paused ? null : Failure.describe(job.stage,cause,free);
+            main.post(()->finish(job,null,failure));
         }
     }
 
-    private void finish(Pending job,File audio,boolean interrupted) {
+    private void finish(Pending job,File audio,String failure) {
         if(destroyed || job!=current) return;
-        if(!interrupted) jobs.remove(job);
-        else if(!job.paused) {
-            try { job.setFailed(true); }
-            catch(IOException e) { job.failed=true; }
-        }
+        if(audio!=null || (job.cancelled && failure==null)) jobs.remove(job);
+        else if(!job.paused && failure!=null) job.fail(failure);
         current=null;
         task=null;
         if(audio!=null) {
@@ -304,6 +319,10 @@ public class GenerationService extends Service {
         super.onDestroy();
     }
 
-    @Override public void onTimeout(int startId,int type) { stopSelf(); }
+    @Override public void onTimeout(int startId,int type) {
+        if(current!=null && !current.paused && !current.cancelled)
+            current.fail(Failure.describe(Failure.Stage.TIMEOUT,null,current.dir.getUsableSpace()));
+        stopSelf();
+    }
     @Override public IBinder onBind(Intent intent) { return null; }
 }

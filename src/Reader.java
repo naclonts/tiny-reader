@@ -319,10 +319,12 @@ public class Reader extends Activity {
     private void updateProgress() {
         Pending job=GenerationService.current;
         if(job==null || progress==null) return;
-        String state=job.cancelled?"Cancelling…":job.paused?"Pausing…":GenerationService.percent==0?
-                "Preparing…":"Recording · "+GenerationService.percent+"%";
+        int restore=GenerationService.restorePercent;
+        String state=job.cancelled?"Cancelling…":job.paused?"Pausing…":
+                restore>=0?"Rebuilding saved audio · "+restore+"%":
+                GenerationService.percent==0?"Preparing…":"Recording · "+GenerationService.percent+"%";
         progress.setText(job.model.label+" · "+state);
-        progressBar.setProgress(GenerationService.percent);
+        progressBar.setProgress(restore>=0 ? restore : GenerationService.percent);
     }
 
     private void pauseRecording(Pending job,boolean pause) {
@@ -367,7 +369,7 @@ public class Reader extends Activity {
             flex(header,heading);
             boolean anyRunning=false;
             int count=0;
-            for(Pending job:jobs) if(!job.failed && !job.cancelled) {
+            for(Pending job:jobs) if(!job.failed() && !job.cancelled) {
                 count++;
                 if(!job.paused) anyRunning=true;
             }
@@ -383,6 +385,35 @@ public class Reader extends Activity {
             for(int i=0;i<jobs.size();i++) addJob(list,jobs.get(i),i,jobs.size());
         }
         refresh();
+    }
+
+    private void retry(Pending job) {
+        try { GenerationService.retry(this,job); }
+        catch(IOException e) { status.setText("Couldn’t resume recording. Check storage."); }
+    }
+
+    private void showFailure(Pending job) {
+        String saved=job.savedPhrases==0 ? "No saved phrases found. Retry starts from the beginning." :
+                String.format("%,d saved %s · %d%% of text\nRetry rebuilds the audio from saved phrases and continues where it stopped.",
+                        job.savedPhrases,job.savedPhrases==1?"phrase":"phrases",job.progress);
+        String info=job.failure+"\nFree space now · "+Failure.megabytes(job.dir.getUsableSpace())+
+                "\nModel · "+job.model.label+"\n\n"+saved;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Why it stopped").setMessage(info)
+                .setPositiveButton("Retry",(d,w)->retry(job)).setNegativeButton("Close",null).show();
+        if(job.savedPhrases>0) worker.execute(()->{
+            long bytes=job.savedAudioBytes();
+            long seconds=bytes/(2L*Kitten.SAMPLE_RATE);
+            String audio=String.format("\nSaved audio · %dh %02dm %02ds · %s",
+                    seconds/3600,seconds/60%60,seconds%60,Failure.megabytes(bytes));
+            runOnUiThread(()->{
+                if(dialog.isShowing() && !isDestroyed()) dialog.setMessage(info+audio);
+            });
+        });
+    }
+
+    private void cancelRecording(Pending job) {
+        try { GenerationService.cancel(job); }
+        catch(IOException e) { status.setText("Couldn’t cancel recording."); }
     }
 
     private void addJob(LinearLayout list,Pending job,int index,int count) {
@@ -402,7 +433,7 @@ public class Reader extends Activity {
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(name);
-        String state=job.failed?"Needs retry":job.paused?"Paused":"Waiting";
+        String state=job.failed()?"Needs retry":job.paused?"Paused":"Waiting";
         if(job.progress>0) state+=" · "+job.progress+"%";
         TextView detail=label(job.model.label+" · "+state,14,MUTED);
         info.addView(detail);
@@ -419,19 +450,26 @@ public class Reader extends Activity {
         }
         gap(card,6);
         LinearLayout controls=group(true);
-        String action=job.failed?"Retry":job.paused?"Resume":"Pause";
+        if(job.failed()) {
+            Button details=button("Why it stopped  ›",false,v->showFailure(job));
+            details.setContentDescription("Why it stopped: "+title);
+            card.addView(details,-1,-2);
+            gap(card,6);
+        }
+        String action=job.failed()?"Retry":job.paused?"Resume":"Pause";
         Button toggle=button(action,false,v->{
-            if(job.failed) {
-                try { GenerationService.retry(this,job); }
-                catch(IOException e) { status.setText("Couldn’t resume recording. Check storage."); }
-            } else pauseRecording(job,!job.paused);
+            if(job.failed()) retry(job);
+            else pauseRecording(job,!job.paused);
         });
         toggle.setContentDescription(action+" "+title);
         toggle.setEnabled(!stopping);
         flex(controls,toggle);
         Button cancel=button("Cancel",false,v->{
-            try { GenerationService.cancel(job); }
-            catch(IOException e) { status.setText("Couldn’t cancel recording."); }
+            if(job.savedPhrases==0 && !job.failed()) cancelRecording(job);
+            else new AlertDialog.Builder(this).setTitle("Discard saved progress?")
+                    .setMessage("Cancelling removes this item and its saved audio from the queue.")
+                    .setNegativeButton("Keep",null)
+                    .setPositiveButton("Discard",(d,w)->cancelRecording(job)).show();
         });
         cancel.setEnabled(!stopping);
         cancel.setContentDescription("Cancel "+title);

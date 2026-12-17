@@ -47,21 +47,41 @@ in the background. Tapping the alert opens that recording without playing it.
   long one once the short one starts.
 - **Pause all** holds the current and waiting recordings, even across a
   restart. Tap **Resume all** or resume just one. New items can still run.
-- **Cancel** discards that item’s progress. If an item fails, the queue
-  continues. Tap **Retry** to try the failed item again.
+- **Cancel** discards that item’s progress. The app asks for confirmation
+  if the item has saved phrases or needs a retry.
 
 You can lock the screen while recording. After a phone restart, reopen Tiny
 Reader. It restores your queue order and leaves manually paused items paused.
-For interrupted recordings it rebuilds the AAC file from saved audio, then
-generates only the remaining phrases. The percentage may hold steady while
-it processes the saved audio.
+
+### Recovering a recording
+
+Tiny Reader splits text into short phrases and saves each one before encoding
+it. If a recording fails, the queue moves on. Tap **Why it stopped** on the
+**Needs retry** item to check the last failure, model, free space and saved
+audio. For example, a storage error shows how much space was free when it
+happened. Diagnostics stay on the device and omit the text and source URL.
+An abrupt shutdown can leave no error details.
+
+Tap **Retry** on the original item. **Rebuilding saved audio** has its own
+percentage as Tiny Reader encodes the saved phrases into a fresh audio file.
+**Recording** then shows progress through the text. Only speech after the
+last usable checkpoint needs to be generated. With no saved phrases, Retry
+starts from the beginning.
+
+In v0.15, **Paused** with **Retry** meant a recording had stopped unexpectedly.
+Versions before v0.17 kept no explanation. To reuse their saved phrases,
+install an update signed with the same key over the existing app. Keep the
+queue item and app data intact. Uninstalling, clearing storage or cancelling
+the recording removes those phrases.
 
 ### Storage and playback
 
 There’s no character limit on recordings. Long documents take more time,
-memory and storage. Allow about 173 MB of temporary space per hour of audio
-for each unfinished recording, including paused ones. This space is freed on
-completion or cancellation.
+memory and storage. Allow about 173 MB per hour for saved phrases, including
+paused items, plus about 22 MB per hour for the AAC file. For example,
+300,000 words at 150 words per minute is about 33 hours of audio and 6.5 GB
+at peak. Actual usage varies with speaking speed and pauses. Completion
+frees the temporary phrase files and keeps the AAC file.
 To check the installed version, scroll to the bottom of **Recordings**.
 
 Playback continues when you switch apps or lock your screen. Use Android’s

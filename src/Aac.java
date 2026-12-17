@@ -28,6 +28,7 @@ final class Aac {
 
     static long generate(Speech engine,Pending job,String text,BooleanSupplier cancelled,IntConsumer progress)
             throws Exception {
+        job.stage=Failure.Stage.PREPARE;
         int rate=engine.sampleRate();
         MediaFormat format=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,rate,1);
         format.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
@@ -43,6 +44,7 @@ final class Aac {
                     writer.send(pcm);
                     progress.accept(percent);
                 },cancelled);
+                job.stage=Failure.Stage.FINALIZE;
                 if(writer.samples==0) throw new IOException("No speech");
                 writer.send(null);
                 if(writer.packets==0) throw new IOException("No encoded audio");

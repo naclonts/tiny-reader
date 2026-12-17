@@ -16,7 +16,10 @@ final class Pending {
     final boolean regenerate;
     final String source;
     final Kitten.Model model;
-    boolean failed;
+    String failure;
+    Failure.Stage stage=Failure.Stage.START;
+    volatile int savedPhrases;
+    int replayed;
     volatile boolean cancelled,paused;
     volatile int progress;
 
@@ -27,7 +30,7 @@ final class Pending {
         this.source=source;
         this.model=model;
         output=new File(dir,"output.part");
-        failed=new File(dir,"failed").exists();
+        failure=Failure.read(new File(dir,"failed"));
     }
 
     // The data is synced before rename. Also flush the renamed directory entry
@@ -150,11 +153,31 @@ final class Pending {
         for(Pending job:jobs) job.paused=paused.contains(job);
     }
 
-    void setFailed(boolean value) throws IOException {
+    boolean failed() { return failure!=null; }
+
+    void fail(String details) {
+        failure=details;
         File marker=new File(dir,"failed");
-        if(value) marker.createNewFile();
-        else if(!marker.delete() && marker.exists()) throw new IOException("Cannot resume");
-        failed=value;
+        File tmp=new File(dir,"failed.tmp");
+        try {
+            // Reserve the retry marker even if storage runs out writing the details.
+            marker.createNewFile();
+            try(FileOutputStream out=new FileOutputStream(tmp)) {
+                new DataOutputStream(out).writeUTF(details);
+                out.getFD().sync();
+            }
+            Files.move(tmp.toPath(),marker.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            syncDirectory(dir);
+        } catch(IOException e) {
+            tmp.delete();
+            failure+="\n\nCouldn’t save these details to storage.";
+        }
+    }
+
+    void clearFailure() throws IOException {
+        File marker=new File(dir,"failed");
+        if(!marker.delete() && marker.exists()) throw new IOException("Cannot resume");
+        failure=null;
     }
 
     private static void clear(File dir) {
@@ -172,10 +195,28 @@ final class Pending {
     private static final String PCM_PREFIX="v2-";
     private File phrase(int i) { return new File(dir,PCM_PREFIX+i+".pcm"); }
 
+    // Each checkpoint has a one-byte progress header and mono 16-bit samples.
+    // Only scan sizes on demand, off the UI thread.
+    long savedAudioBytes() {
+        long bytes=0;
+        int count=savedPhrases;
+        for(int i=0;i<count;i++) {
+            long size=phrase(i).length()-1;
+            if(size<=0 || (size&1)!=0) break;
+            bytes+=size;
+        }
+        return bytes;
+    }
+
     int savedPercent() {
         String[] parts=dir.list((folder,name)->name.startsWith(PCM_PREFIX) && name.endsWith(".pcm"));
+        savedPhrases=0;
         if(parts==null || parts.length==0) return 0;
-        try(FileInputStream in=new FileInputStream(phrase(parts.length-1))) {
+        // Only a contiguous prefix can be reused if a file was lost.
+        Set<String> names=new HashSet<>(Arrays.asList(parts));
+        while(names.contains(PCM_PREFIX+savedPhrases+".pcm")) savedPhrases++;
+        if(savedPhrases==0) return 0;
+        try(FileInputStream in=new FileInputStream(phrase(savedPhrases-1))) {
             return Math.max(0,Math.min(99,in.read()));
         } catch(IOException ignored) { return 0; }
     }
@@ -187,6 +228,8 @@ final class Pending {
     // AAC encoders cannot reopen a half-written M4A. Replay completed PCM into a new
     // encoder without repeating any neural inference, then synthesize the remaining text.
     void render(Speech engine,String text,Speech.Sink sink,BooleanSupplier cancelled) throws Exception {
+        stage=Failure.Stage.RESTORE;
+        replayed=0;
         int completed=0;
         while(phrase(completed).exists()) {
             check(cancelled);
@@ -203,13 +246,17 @@ final class Pending {
                 in.readFully(bytes);
                 short[] pcm=new short[bytes.length/2];
                 ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm);
+                replayed=completed;
                 sink.write(pcm,percent);
             }
         }
+        savedPhrases=completed;
+        stage=Failure.Stage.SPEECH;
         check(cancelled);
         int[] next={completed};
         engine.speakFrom(Numbers.expand(text),completed,(pcm,percent)->{
             check(cancelled);
+            stage=Failure.Stage.SAVE;
             File tmp=new File(dir,"phrase.tmp");
             byte[] bytes=new byte[pcm.length*2];
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm);
@@ -220,8 +267,11 @@ final class Pending {
             }
             if(!tmp.renameTo(phrase(next[0]++))) throw new IOException("Cannot save progress");
             syncDirectory(dir);
+            savedPhrases=next[0];
             progress=Math.min(99,percent);
+            stage=Failure.Stage.ENCODE;
             sink.write(pcm,percent);
+            stage=Failure.Stage.SPEECH;
         });
     }
 }

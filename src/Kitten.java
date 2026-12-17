@@ -54,7 +54,8 @@ final class Kitten implements Speech {
 
     public String model() { return model.description(); }
     public String voice() { return "Otis"; }
-    public int sampleRate() { return 24000; }
+    static final int SAMPLE_RATE=24000;
+    public int sampleRate() { return SAMPLE_RATE; }
     public void close() throws OrtException { session.close(); }
 
     public void speak(String text, Sink sink) throws Exception {
