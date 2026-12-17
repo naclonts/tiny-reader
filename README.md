@@ -6,6 +6,21 @@ Only fetching a link needs internet access.
 
 <img src="docs/tiny-reader.png" alt="Tiny Reader with a recording ready to play and two more in the queue" width="320">
 
+## Install on Android
+
+Open `TinyReader.apk` on an arm64 or x86_64 device running Android 8 or later.
+If Android prompts you, allow the browser or file manager to install the app.
+You can turn that permission off afterward.
+
+To get a fresh APK from GitHub, a maintainer can open
+[Build Android APK](https://github.com/naclonts/tiny-reader/actions/workflows/android.yml),
+choose **Run workflow** on `main`, and wait for the tests to pass.
+Download the **TinyReader** artifact and unzip it to find the APK.
+
+Builds use a debug signing key. Android requires the same key for in-place
+updates. Keep `build/debug.jks` for local rebuilds. Each GitHub Actions run
+creates a new key. Uninstalling an older build erases its recordings and transcripts.
+
 ## Recording and playback
 
 Paste text, tap **Fetch link** or choose **Open PDF**. Pick a model and tap
@@ -52,7 +67,8 @@ On Linux, install JDK 17, Python 3.9+, curl, zip, Android SDK Platform 35, and B
 ./build.sh
 ```
 
-The first build downloads both models and their dependencies. Install `build/TinyReader.apk` on an arm64 or x86_64 device.
+The first build downloads both models and their dependencies. The signed
+APK is written to `build/TinyReader.apk`.
 
 After building, run `./test/android/run.sh` with Maven, JDK 17 and unzip
 to exercise the queue, notifications and background playback under Robolectric on Android 14 and 15.

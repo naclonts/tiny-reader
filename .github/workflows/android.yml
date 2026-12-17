@@ -1,8 +1,6 @@
 name: Build Android APK
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
 
 permissions:
   contents: read
@@ -42,5 +40,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          test "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release upload "$GITHUB_REF_NAME" TinyReader.apk --repo "$GITHUB_REPOSITORY"
           sha256sum TinyReader.apk >> "$GITHUB_STEP_SUMMARY"
