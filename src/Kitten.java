@@ -78,7 +78,7 @@ final class Kitten implements Speech {
                 for (byte p : phones) ids.add((long)(p & 255));
             }
             if (ids.size()>=180 || (punctuation>=3 && ids.size()>40)) {
-                if(phrase>=completed) sink.write(render(ids,phrase==0),match.end()*100/normalized.length());
+                if(phrase>=completed) sink.write(render(ids,phrase==0),(int)(match.end()*100L/normalized.length()));
                 phrase++;
                 ids.clear();
             }

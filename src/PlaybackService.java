@@ -74,6 +74,7 @@ public final class PlaybackService extends Service {
                     throw new IOException("Invalid recording");
                 File audio=new File(getFilesDir(),name);
                 if(!audio.isFile() || Library.expired(audio)) throw new IOException("Missing recording");
+                GenerationService.dismiss(this,audio);
                 HeadsetReceiver.remember(this,null);
                 if(!audio.equals(playing)) {
                     savePosition();

@@ -1,15 +1,30 @@
 # Tiny Reader
 
-Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+. Kitten TTS 2 Nano runs offline with Otis and an expanded English pronunciation dictionary. Only fetching a link needs internet access.
+Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+.
+Choose Kitten TTS 2 Nano or Mini with the Otis voice. Both models work offline.
+Only fetching a link needs internet access.
 
-<img src="docs/tiny-reader.png" alt="Tiny Reader playing a sample recording, with 15-second skip controls and the installed version below the recordings list" width="320">
+<img src="docs/tiny-reader.png" alt="Tiny Reader with a recording ready to play and two more in the queue" width="320">
 
 ## Recording and playback
 
-Paste text, tap **Fetch link** or choose **Open PDF**, then tap **Read aloud**.
-To check which version is installed, scroll to the bottom of **Recordings**.
+Paste text, tap **Fetch link** or choose **Open PDF**. Pick a model and tap
+**Add to queue**. The editor clears once the request is saved, so you can
+add another recording right away. Each keeps its own text, source and model.
+Tiny Reader processes them one at a time in the order you added them.
 
-You can lock the screen while recording. If Android stops the app, reopen it to resume from the last completed phrase. Temporary audio is removed on completion or cancellation.
+You can keep listening while the queue runs. When a recording is ready,
+tap **Play** in the app. Allow notifications to get an alert for each recording
+in the background. Tapping the alert opens that recording without playing it.
+
+Locking the screen is fine. If Android stops the app, reopen it to resume
+from the last completed phrase. **Cancel** removes just that item. If an item
+fails, the queue continues. Tap **Retry** to resume it.
+
+There’s no character limit on recordings. Long documents take more time,
+memory and storage. Allow about 173 MB of temporary space per hour of audio
+for the active recording. This space is freed on completion or cancellation.
+To check the installed version, scroll to the bottom of **Recordings**.
 
 Playback continues when you switch apps or lock your screen. Use Android’s
 media controls to skip 15 seconds or press the headset play/pause button
@@ -37,10 +52,10 @@ On Linux, install JDK 17, Python 3.9+, curl, zip, Android SDK Platform 35, and B
 ./build.sh
 ```
 
-The first build downloads Nano and its dependencies. To include Mini too, run `./build.sh --with-mini`. Install `build/TinyReader.apk` on an arm64 or x86_64 device.
+The first build downloads both models and their dependencies. Install `build/TinyReader.apk` on an arm64 or x86_64 device.
 
 After building, run `./test/android/run.sh` with Maven, JDK 17 and unzip
-to exercise background playback under Robolectric on Android 14 and 15.
+to exercise the queue, notifications and background playback under Robolectric on Android 14 and 15.
 These optional tests download Android framework jars into `build/lifecycle`
 and simulate 45 minutes of screen-off playback, activity recreation,
 headset and notification controls, interruptions, saved positions and cleanup.
@@ -54,7 +69,7 @@ words. Remaining words use Flite 2.2's English letter-to-sound rules. These
 predictions are approximate, especially for names and non-English text.
 
 Run `./build.sh --test` to check text cleanup, pronunciation, playback,
-recording and resume behavior, and synthesize a short sample. Add `--with-mini` to test both
+recording and resume behavior, and synthesize a short sample with both
 models. To inspect pronunciation coverage locally after the tests, run
 
 ```sh
@@ -66,5 +81,4 @@ The report prints token counts and lists predicted and spelled words. The
 app does not log them.
 
 Regenerate saved recordings to hear the new pronunciations. Reimport a PDF
-to apply updated text extraction. A recording interrupted before this update
-will restart from its saved transcript because phrase boundaries have changed.
+to apply updated text extraction.

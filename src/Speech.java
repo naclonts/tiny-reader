@@ -18,7 +18,6 @@ class Wav {
     static final String PASTED="Pasted text";
     static final String UNKNOWN="Source unavailable";
     private static final int TR01=0x54523031, TR02=0x54523032;
-    private static final int MAX_DETAILS=256*1024;
 
     static void generate(Speech engine, String text, String source, File file, java.util.function.IntConsumer progress) throws Exception {
         try (RandomAccessFile out = new RandomAccessFile(file, "rw")) {
@@ -37,7 +36,6 @@ class Wav {
             // The first three fields are single lines. The transcript can span many lines.
             String origin=source.replace('\n',' ').replace('\r',' ');
             byte[] details=(engine.model()+"\n"+engine.voice()+"\n"+origin+"\n"+text).getBytes("UTF-8");
-            if(details.length>MAX_DETAILS) throw new IOException("Recording metadata too large");
             out.writeInt(TR02);
             out.writeInt(Integer.reverseBytes(details.length));
             out.write(details);
@@ -87,7 +85,7 @@ class Wav {
             int version=in.readInt();
             if(version!=TR01 && version!=TR02) throw new IOException("Unknown recording metadata");
             int length=Integer.reverseBytes(in.readInt());
-            if(length<0 || length>MAX_DETAILS) throw new IOException("Invalid recording metadata");
+            if(length<0 || length>in.length()-in.getFilePointer()) throw new IOException("Invalid recording metadata");
             byte[] data=new byte[length];
             in.readFully(data);
             int fields=version==TR02 ? 4 : 3;

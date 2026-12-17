@@ -24,7 +24,7 @@ public class LibraryTest {
     public static void main(String[] args) throws Exception {
         File dir=Files.createTempDirectory("reader-test").toFile();
         long old=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(30)-1000;
-        String text=String.join("",java.util.Collections.nCopies(15000,"旅\n🌸"));
+        String text=String.join("",java.util.Collections.nCopies(65000,"旅\n🌸"));
         Wav.Details details=new Wav.Details("Model","Voice","PDF · résumé.pdf",text);
         File audio=Library.publish(dir,null,encoded(dir),55,details);
         File entry=only(dir);

@@ -2,65 +2,112 @@ package app.tinyreader;
 
 import java.io.*;
 import java.nio.*;
-import java.util.Properties;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
-/** One durable generation request, including its stable destination and completed phrases. */
+/** One queue entry. Only the active recording needs its transcript in memory. */
 final class Pending {
-    final File dir,target,previous;
-    final String text,source;
+    final File dir,target,output;
+    final boolean regenerate;
+    final String source;
     final Kitten.Model model;
-    final File output;
+    boolean failed;
+    volatile boolean cancelled;
 
-    private Pending(File dir,File target,boolean regenerate,String text,String source,Kitten.Model model) {
+    private Pending(File dir,File target,boolean regenerate,String source,Kitten.Model model) {
         this.dir=dir;
         this.target=target;
-        previous=regenerate ? target : null;
-        this.text=text;
+        this.regenerate=regenerate;
         this.source=source;
         this.model=model;
         output=new File(dir,"output.part");
+        failed=new File(dir,"failed").exists();
     }
 
-    static Pending create(File files,File previous,String text,String source,Kitten.Model model) throws IOException {
-        File dir=new File(files,"pending");
-        if(!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create recording folder");
-        if(new File(dir,"request").exists()) throw new IOException("Recording already pending");
-        clear(dir);
-        File target=previous==null ? Library.newEntry(files,text) : previous;
+    private static File[] folders(File files) throws IOException {
+        File[] dirs=files.listFiles(f->f.isDirectory() && f.getName().matches("job-[0-9]+"));
+        if(dirs==null) throw new IOException("Cannot read queue");
+        Arrays.sort(dirs,Comparator.comparingLong(f->Long.parseLong(f.getName().substring(4))));
+        return dirs;
+    }
+
+    static synchronized Pending create(File files,File previous,String text,String source,Kitten.Model model)
+            throws IOException {
+        long id=System.currentTimeMillis();
+        for(File dir:folders(files)) {
+            id=Math.max(id,Long.parseLong(dir.getName().substring(4))+1);
+            if(previous!=null && new File(dir,"request").exists() && read(dir).target.equals(previous))
+                throw new IOException("Already queued");
+        }
+        File target=previous==null ? Library.newEntry(files,text,id) : previous;
+        if(previous!=null && (!previous.isFile() || Library.audio(previous).exists()))
+            throw new IOException("Cannot regenerate");
+        File dir=new File(files,"job-"+id);
+        if(!dir.mkdir()) throw new IOException("Cannot create recording folder");
+        // Publish the request last. A crash before the rename leaves no runnable job.
         Properties props=new Properties();
         props.setProperty("target",target.getName());
         props.setProperty("regenerate",Boolean.toString(previous!=null));
         props.setProperty("model",model.name());
         props.setProperty("source",source);
-        props.setProperty("text",text);
         File tmp=new File(dir,"request.tmp");
-        try(FileOutputStream out=new FileOutputStream(tmp)) {
-            props.store(out,null);
-            out.getFD().sync();
+        try {
+            try(FileOutputStream out=new FileOutputStream(new File(dir,"text"))) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            try(FileOutputStream out=new FileOutputStream(tmp)) {
+                props.store(out,null);
+                out.getFD().sync();
+            }
+            if(!tmp.renameTo(new File(dir,"request"))) throw new IOException("Cannot persist request");
+            return new Pending(dir,target,previous!=null,source,model);
+        } catch(IOException e) {
+            clear(dir);
+            throw e;
         }
-        if(!tmp.renameTo(new File(dir,"request"))) throw new IOException("Cannot persist request");
-        return new Pending(dir,target,previous!=null,text,source,model);
     }
 
-    static Pending load(File files) throws IOException {
-        File dir=new File(files,"pending");
-        File request=new File(dir,"request");
-        if(!request.exists()) return null;
+    String text() throws IOException {
+        return new String(Files.readAllBytes(new File(dir,"text").toPath()),StandardCharsets.UTF_8);
+    }
+
+    private static Pending read(File dir) throws IOException {
         Properties props=new Properties();
-        try(InputStream in=new BufferedInputStream(new FileInputStream(request))) { props.load(in); }
-        File target=new File(files,props.getProperty("target"));
-        // A process death between publishing and cleanup must not create a second recording.
-        if(Library.audio(target).exists()) { clear(dir); return null; }
+        try(InputStream in=new BufferedInputStream(new FileInputStream(new File(dir,"request")))) {
+            props.load(in);
+        }
+        File target=new File(dir.getParentFile(),props.getProperty("target"));
         return new Pending(dir,target,Boolean.parseBoolean(props.getProperty("regenerate")),
-                props.getProperty("text"),props.getProperty("source"),Kitten.Model.valueOf(props.getProperty("model")));
+                props.getProperty("source"),Kitten.Model.valueOf(props.getProperty("model")));
     }
 
-    private static void clear(File dir) throws IOException {
+    static synchronized List<Pending> load(File files) throws IOException {
+        List<Pending> jobs=new ArrayList<>();
+        for(File dir:folders(files)) {
+            if(!new File(dir,"request").exists()) { clear(dir); continue; }
+            Pending job=read(dir);
+            // A crash after publication must never duplicate a recording.
+            if(Library.audio(job.target).exists()) clear(dir);
+            else jobs.add(job);
+        }
+        return jobs;
+    }
+
+    void setFailed(boolean value) throws IOException {
+        File marker=new File(dir,"failed");
+        if(value) marker.createNewFile();
+        else if(!marker.delete() && marker.exists()) throw new IOException("Cannot resume");
+        failed=value;
+    }
+
+    private static void clear(File dir) {
         File[] files=dir.listFiles();
-        if(files==null) throw new IOException("Cannot read recording folder");
-        for(File f:files) if(!f.delete() && f.exists()) throw new IOException("Cannot clear recording folder");
+        if(files!=null) for(File f:files) f.delete();
+        dir.delete();
     }
 
     void discard() throws IOException {
@@ -69,8 +116,6 @@ final class Pending {
         clear(dir);
     }
 
-    // Phrase boundaries depend on the tokenizer and pronunciation lengths.
-    // Re-render older pending requests instead of replaying mismatched audio.
     private static final String PCM_PREFIX="v2-";
     private File phrase(int i) { return new File(dir,PCM_PREFIX+i+".pcm"); }
 
@@ -88,7 +133,7 @@ final class Pending {
 
     // AAC encoders cannot reopen a half-written M4A. Replay completed PCM into a new
     // encoder without repeating any neural inference, then synthesize the remaining text.
-    void render(Speech engine,Speech.Sink sink,BooleanSupplier cancelled) throws Exception {
+    void render(Speech engine,String text,Speech.Sink sink,BooleanSupplier cancelled) throws Exception {
         int completed=0;
         while(phrase(completed).exists()) {
             check(cancelled);

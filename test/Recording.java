@@ -17,7 +17,7 @@ public class Recording {
         };
         File file=File.createTempFile("recording",".wav");
         try {
-            String text="12 birds\n\n"+String.join("",Collections.nCopies(16000,"水é–"));
+            String text="12 birds\n\n"+String.join("",Collections.nCopies(65000,"水é–"));
             for(String source:new String[]{Wav.PASTED,"https://example.com/news?item=3&lang=en#page",
                     "PDF · Réunion 会议.pdf","PDF · Filename unavailable"}) {
                 Wav.generate(fake,text,source,file,p->{});

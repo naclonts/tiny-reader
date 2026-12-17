@@ -7,7 +7,6 @@ mini = "https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/8e89ae2a718ee4
 maven = "https://repo.maven.apache.org/maven2/"
 ort = maven + "com/microsoft/onnxruntime/"
 lexicon = "misaki-0.9.4-py3-none-any.whl"
-include_mini = "--with-mini" in sys.argv
 mini_urls = {
     "kitten_tts_2_mini.onnx": mini + "kitten_tts_2_mini.onnx",
     "mini_voices_en.npz": mini + "voices_en.npz",
@@ -26,8 +25,6 @@ urls = {
 }
 for line in Path("checksums").read_text().splitlines():
     digest, name = line.split()
-    if name in mini_urls and not include_mini:
-        continue
     if name == "desktop.jar" and "--test" not in sys.argv:
         continue
     path = cache / name
@@ -41,15 +38,12 @@ for line in Path("checksums").read_text().splitlines():
 assets = Path("build/assets")
 assets.mkdir(exist_ok=True)
 vocab = json.loads((cache/"vocab.json").read_text())
-models = [("nano", "kitten_tts_2_nano_en.onnx", "voices_en.npz", "otis.bin")]
-if include_mini:
-    mini_vocab = json.loads((cache/"mini_vocab.json").read_text())
-    assert vocab.items() <= mini_vocab.items()
-    models.append(("mini", "kitten_tts_2_mini.onnx", "mini_voices_en.npz", "mini_otis.bin"))
-else:
-    # A previous build may have staged the optional model.
-    for name in ("mini.onnx", "mini_otis.bin"):
-        (assets/name).unlink(missing_ok=True)
+mini_vocab = json.loads((cache/"mini_vocab.json").read_text())
+assert vocab.items() <= mini_vocab.items()
+models = [
+    ("nano", "kitten_tts_2_nano_en.onnx", "voices_en.npz", "otis.bin"),
+    ("mini", "kitten_tts_2_mini.onnx", "mini_voices_en.npz", "mini_otis.bin"),
+]
 for model, weights, voices, output in models:
     shutil.copyfile(cache/weights, assets/(model+".onnx"))
     with zipfile.ZipFile(cache/voices) as archive:

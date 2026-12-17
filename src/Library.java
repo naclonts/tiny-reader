@@ -30,9 +30,9 @@ final class Library {
         out.write(data);
     }
 
-    private static String readField(DataInputStream in) throws IOException {
+    private static String readField(RandomAccessFile in) throws IOException {
         int n=in.readInt();
-        if(n<0 || n>256*1024) throw new IOException("Invalid entry field");
+        if(n<0 || n>in.length()-in.getFilePointer()) throw new IOException("Invalid entry field");
         byte[] data=new byte[n];
         in.readFully(data);
         return new String(data,StandardCharsets.UTF_8);
@@ -40,7 +40,7 @@ final class Library {
 
     static Wav.Details details(File entry) throws IOException {
         if(legacy(entry)) return Wav.details(entry);
-        try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(entry)))) {
+        try(RandomAccessFile in=new RandomAccessFile(entry,"r")) {
             in.readLong(); // duration in seconds
             boolean hasTranscript=in.readBoolean();
             String model=readField(in), voice=readField(in), source=readField(in);
@@ -81,15 +81,26 @@ final class Library {
 
     static synchronized File publish(File dir,File previous,File encoded,long seconds,Wav.Details details)
             throws IOException {
-        File entry=previous==null ? newEntry(dir,details.transcript) : previous;
+        File entry=previous==null ? newEntry(dir,details.transcript,System.currentTimeMillis()) : previous;
         return publishTo(entry,previous!=null,encoded,seconds,details);
     }
 
-    static File newEntry(File dir,String text) throws IOException {
-        String title=text.replaceAll("[^\\p{L}\\p{N} ]+"," ").replaceAll(" +"," ").trim();
-        if(title.isEmpty()) title="Recording";
-        File entry=new File(dir,System.currentTimeMillis()+"-"+title.substring(0,Math.min(46,title.length())).trim()+".entry");
-        if(entry.exists()) throw new IOException("Entry already exists");
+    static String title(File entry) {
+        String name=entry.getName();
+        return name.substring(name.indexOf('-')+1,name.lastIndexOf('.'));
+    }
+
+    static File newEntry(File dir,String text,long id) throws IOException {
+        // Build a short filename without making sanitized copies of an entire book.
+        StringBuilder title=new StringBuilder();
+        for(int i=0;i<text.length() && title.length()<46;) {
+            int c=text.codePointAt(i);
+            i+=Character.charCount(c);
+            if(Character.isLetterOrDigit(c)) title.appendCodePoint(c);
+            else if(title.length()>0 && title.charAt(title.length()-1)!=' ') title.append(' ');
+        }
+        File entry=new File(dir,id+"-"+(title.length()==0?"Recording":title.toString().trim())+".entry");
+        if(entry.exists() || audio(entry).exists()) throw new IOException("Entry already exists");
         return entry;
     }
 

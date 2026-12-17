@@ -4,82 +4,146 @@ import android.app.*;
 import android.content.*;
 import android.content.res.AssetFileDescriptor;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.os.*;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.util.*;
 import java.util.concurrent.*;
 
-/** Owns speech generation independently of the editor, including across screen locks. */
-public final class GenerationService extends Service {
-    private static final String CHANNEL="generation";
-    private static final int ID=19;
+/** One foreground service drains the durable queue, including across screen locks. */
+public class GenerationService extends Service {
+    private static final String CHANNEL="generation", READY="ready";
+    private static final int ID=19, READY_ID=21;
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final Handler main=new Handler(Looper.getMainLooper());
 
-    // Main-thread state. Detach the activity while it is paused.
+    // Queue changes happen on the main thread. Only the selected job goes to the worker.
+    private static final List<Pending> jobs=new ArrayList<>();
+    private static boolean loaded;
     static Pending current;
     static int percent;
-    static boolean paused;
-    static Runnable listener;
-    static String message;
     static File completed;
-    private static volatile boolean cancel;
+    interface Listener {
+        void changed();
+        void progress();
+    }
+    static Listener listener;
     private Future<?> task;
     private PowerManager.WakeLock wake;
     private volatile boolean destroyed;
 
-    private static void update() { if(listener!=null) listener.run(); }
+    static List<Pending> queue() { return Collections.unmodifiableList(jobs); }
+    static boolean queued(File entry) {
+        for(Pending job:jobs) if(job.target.equals(entry)) return true;
+        return false;
+    }
 
-    static void launch(Context context,Pending job) {
-        if(current!=null && !paused) return;
-        current=job;
-        paused=false;
-        cancel=false;
-        percent=job.savedPercent();
-        completed=null;
-        message=percent>0 ? "Resuming recording · "+percent+"%" : "Loading Kitten "+job.model.label+"…";
+    private static void update() { if(listener!=null) listener.changed(); }
+
+    private static void restore(Context context) throws IOException {
+        if(loaded) return;
+        jobs.addAll(Pending.load(context.getFilesDir()));
+        loaded=true;
+    }
+
+    private static boolean selectNext() {
+        if(current!=null) return true;
+        for(Pending job:jobs) {
+            if(job.failed) continue;
+            current=job;
+            percent=job.savedPercent();
+            return true;
+        }
+        return false;
+    }
+
+    static void resume(Context context) throws IOException {
+        restore(context);
+        start(context);
+    }
+
+    private static void start(Context context) {
+        if(current!=null || !selectNext()) return;
         try {
             context.startForegroundService(new Intent(context,GenerationService.class));
         } catch(RuntimeException e) {
-            paused=true;
-            message="Couldn’t start background recording. Tap Resume to retry.";
+            current.failed=true;
+            current=null;
+        }
+    }
+
+    static void enqueue(Context context,Pending job) {
+        jobs.add(job);
+        start(context);
+        update();
+    }
+
+    static void retry(Context context,Pending job) throws IOException {
+        if(!job.failed || !jobs.contains(job)) return;
+        job.setFailed(false);
+        job.cancelled=false;
+        start(context);
+        update();
+    }
+
+    static void cancel(Pending job) throws IOException {
+        if(!jobs.contains(job)) return;
+        if(job==current) job.cancelled=true;
+        else {
+            job.discard();
+            jobs.remove(job);
         }
         update();
     }
 
-    static void cancel() {
-        if(current==null) return;
-        if(paused) {
-            try {
-                current.discard();
-                current=null;
-                paused=false;
-                message="Recording cancelled.";
-            } catch(IOException e) { message="Couldn’t remove saved progress."; }
-        } else {
-            cancel=true;
-            message="Stopping after this phrase…";
-        }
-        update();
+    private PendingIntent openReader(File audio) {
+        Intent open=new Intent(this,Reader.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if(audio!=null) open.setData(Uri.fromParts(READY,audio.getName(),null));
+        return PendingIntent.getActivity(this,ID,open,PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static File readyAudio(Context context,Intent intent) {
+        Uri data=intent.getData();
+        if(data==null || !READY.equals(data.getScheme())) return null;
+        String name=data.getSchemeSpecificPart();
+        if(name==null || name.contains("/") || !name.endsWith(".m4a")) return null;
+        File file=new File(context.getFilesDir(),name);
+        return file.isFile() && !Library.expired(file) ? file : null;
     }
 
     private Notification notification() {
-        PendingIntent open=PendingIntent.getActivity(this,0,
-                new Intent(this,Reader.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("Tiny Reader · Creating audio")
                 .setContentText(percent==0?"Preparing recording…":percent+"% complete")
                 .setProgress(100,percent,percent==0)
-                .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true).build();
+                .setContentIntent(openReader(null)).setOnlyAlertOnce(true).setOngoing(true).build();
+    }
+
+    private void notifyReady(File audio) {
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        if(!manager.areNotificationsEnabled()) return;
+        Notification notification=new Notification.Builder(this,READY)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle("Recording ready")
+                .setContentText(Library.title(audio))
+                .setVisibility(Notification.VISIBILITY_SECRET)
+                .setContentIntent(openReader(audio)).setAutoCancel(true).build();
+        manager.notify(audio.getName(),READY_ID,notification);
+    }
+
+    static void dismiss(Context context,File audio) {
+        if(audio.equals(completed)) completed=null;
+        context.getSystemService(NotificationManager.class).cancel(audio.getName(),READY_ID);
     }
 
     @Override public void onCreate() {
         super.onCreate();
-        NotificationChannel channel=new NotificationChannel(CHANNEL,"Recording progress",NotificationManager.IMPORTANCE_LOW);
-        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Recording progress",NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(READY,"Recordings ready",NotificationManager.IMPORTANCE_DEFAULT));
     }
 
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
@@ -90,25 +154,28 @@ public final class GenerationService extends Service {
                         : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
                 startForeground(ID,notification(),type);
             } else startForeground(ID,notification());
-            if(current==null) {
-                current=Pending.load(getFilesDir());
-                if(current==null) { stopSelf(); return START_NOT_STICKY; }
-                cancel=false;
-                percent=current.savedPercent();
-                message="Resuming recording · "+percent+"%";
-            }
-            paused=false;
-            Pending job=current;
-            wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
-                    "TinyReader:Generation");
-            wake.acquire(TimeUnit.HOURS.toMillis(6));
-            task=worker.submit(()->run(job));
-            update();
-            return START_STICKY;
+            restore(this);
+            next();
+            return task==null ? START_NOT_STICKY : START_STICKY;
         } catch(IOException | RuntimeException e) {
-            finish(null,"Couldn’t resume recording. Check storage and retry.",current!=null);
+            if(current!=null) current.failed=true;
+            current=null;
+            stop();
+            update();
             return START_NOT_STICKY;
         }
+    }
+
+    private void next() {
+        if(selectNext()) {
+            if(wake==null) wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                    "TinyReader:Generation");
+            if(!wake.isHeld()) wake.acquire(TimeUnit.HOURS.toMillis(6));
+            getSystemService(NotificationManager.class).notify(ID,notification());
+            Pending job=current;
+            task=worker.submit(()->run(job));
+        } else stop();
+        update();
     }
 
     private ByteBuffer mapWeights(Kitten.Model model) throws IOException {
@@ -121,55 +188,63 @@ public final class GenerationService extends Service {
     private void progress(Pending job,int value) {
         main.post(()->{
             int progress=Math.min(99,value);
-            if(destroyed || cancel || current!=job || progress<=percent) return;
+            if(destroyed || job.cancelled || current!=job || progress<=percent) return;
             percent=progress;
-            message="Otis · "+job.model.label+" · "+progress+"%";
             getSystemService(NotificationManager.class).notify(ID,notification());
             if(wake!=null && !wake.isHeld()) wake.acquire(TimeUnit.HOURS.toMillis(6));
-            update();
+            if(listener!=null) listener.progress();
         });
+    }
+
+    long synthesize(Pending job,String text) throws Exception {
+        try(Speech engine=new Kitten(getAssets()::open,job.model,mapWeights(job.model))) {
+            return Aac.generate(engine,job,text,()->job.cancelled || destroyed,p->progress(job,p));
+        }
     }
 
     private void run(Pending job) {
         try {
-            if(cancel || destroyed) throw new CancellationException();
-            long seconds;
-            Wav.Details details;
-            try(Speech engine=new Kitten(getAssets()::open,job.model,mapWeights(job.model))) {
-                details=new Wav.Details(engine.model(),engine.voice(),job.source,job.text);
-                seconds=Aac.generate(engine,job,()->cancel || destroyed,p->progress(job,p));
-            }
-            if(cancel || destroyed || Thread.currentThread().isInterrupted()) throw new CancellationException();
-            File audio=Library.publishTo(job.target,job.previous!=null,job.output,seconds,details);
-            // The recording is committed even if cleanup has to be retried on next launch.
+            if(job.cancelled || destroyed) throw new CancellationException();
+            String text=job.text();
+            long seconds=synthesize(job,text);
+            if(job.cancelled || destroyed || Thread.currentThread().isInterrupted()) throw new CancellationException();
+            File audio=Library.publishTo(job.target,job.regenerate,job.output,seconds,
+                    new Wav.Details(job.model.description(),"Otis",job.source,text));
             try { job.discard(); } catch(IOException ignored) { }
-            main.post(()->finish(audio,"Saved to Recordings.",false));
+            main.post(()->finish(job,audio,false));
         } catch(Exception e) {
             job.output.delete();
-            if(destroyed) return; // Unplanned shutdown: preserve every completed phrase.
-            if(cancel) {
+            if(destroyed) return;
+            if(job.cancelled) {
                 try {
                     job.discard();
-                    main.post(()->finish(null,"Recording cancelled.",false));
+                    main.post(()->finish(job,null,false));
                     return;
                 } catch(IOException ignored) { }
             }
-            main.post(()->finish(null,"Recording paused. Check storage, then resume.",true));
+            main.post(()->finish(job,null,true));
         }
     }
 
-    private void finish(File audio,String result,boolean retry) {
-        if(destroyed) return;
-        if(!retry) current=null;
-        paused=retry;
-        message=result;
-        completed=audio;
+    private void finish(Pending job,File audio,boolean retry) {
+        if(destroyed || job!=current) return;
+        if(retry) {
+            try { job.setFailed(true); }
+            catch(IOException e) { job.failed=true; }
+        } else jobs.remove(job);
+        current=null;
         task=null;
-        cancel=false;
+        if(audio!=null) {
+            completed=audio;
+            notifyReady(audio);
+        }
+        next();
+    }
+
+    private void stop() {
         releaseWake();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
-        update();
     }
 
     private void releaseWake() {
@@ -181,8 +256,8 @@ public final class GenerationService extends Service {
         destroyed=true;
         if(task!=null) {
             task.cancel(true);
-            paused=current!=null;
-            message="Recording interrupted. Progress saved.";
+            if(current!=null) current.failed=true;
+            current=null;
             update();
         }
         releaseWake();

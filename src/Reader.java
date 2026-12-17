@@ -13,18 +13,17 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.regex.*;
 
 public class Reader extends Activity {
     private static final int INK=0xff163e35, PALE=0xffe1ebdf, MUTED=0xff50645e, PAPER=0xfff6f6ef;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private LinearLayout library;
+    private final Set<File> saving=new HashSet<>();
     private EditText editor;
     private String editorSource=Wav.PASTED;
     private TextView status;
     private Button read, link, pdf, clear;
     private RadioButton nano,mini;
-    private boolean miniAvailable;
     private SharedPreferences bookmarks;
     private PlaybackService service;
     private boolean bound;
@@ -43,12 +42,14 @@ public class Reader extends Activity {
             refresh();
         }
     };
-    private Button discard;
-    private Pending displayed;
-    private boolean generating;
-    private File regenerating;
-    private Button regenerationButton;
-    private int progress;
+    private LinearLayout queue,ready;
+    private TextView progress;
+    private ProgressBar progressBar;
+    private ScrollView scroll;
+    private final GenerationService.Listener generationListener=new GenerationService.Listener() {
+        public void changed() { syncGeneration(); }
+        public void progress() { updateProgress(); }
+    };
     private final Handler timer=new Handler(Looper.getMainLooper());
 
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -112,17 +113,11 @@ public class Reader extends Activity {
         box(options,PALE,16);
         options.setPadding(dp(6),0,dp(6),0);
         nano=modelOption("Nano · 17M");
-        try {
-            List<String> bundled=Arrays.asList(getAssets().list(""));
-            miniAvailable=bundled.contains(Kitten.Model.MINI.weights) && bundled.contains(Kitten.Model.MINI.styles);
-        } catch(IOException ignored) { miniAvailable=false; }
-        mini=modelOption(miniAvailable?"Mini · 82M":"Mini · Not installed");
-        mini.setEnabled(miniAvailable);
-        if(!miniAvailable) mini.setAlpha(0.55f);
+        mini=modelOption("Mini · 82M");
         options.addView(nano);
         options.addView(mini);
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        boolean useMini=miniAvailable && Kitten.Model.MINI.name().equals(prefs.getString("model",""));
+        boolean useMini=Kitten.Model.MINI.name().equals(prefs.getString("model",""));
         options.check((useMini?mini:nano).getId());
         options.setOnCheckedChangeListener((group,id)->{
             Kitten.Model choice=id==mini.getId() ? Kitten.Model.MINI : Kitten.Model.NANO;
@@ -137,7 +132,7 @@ public class Reader extends Activity {
         getWindow().setStatusBarColor(PAPER);
         getWindow().setNavigationBarColor(PAPER);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        ScrollView scroll=new ScrollView(this);
+        scroll=new ScrollView(this);
         scroll.setBackgroundColor(PAPER);
         scroll.setFillViewport(true);
         LinearLayout body=group(false);
@@ -184,13 +179,15 @@ public class Reader extends Activity {
         box(editor,Color.WHITE,18);
         body.addView(editor,-1,dp(182));
         gap(body,12);
-        read=button("Read aloud",true,v->generate());
+        read=button("Add to queue",true,v->generate());
         body.addView(read,-1,dp(54));
-        discard=button("Discard saved progress",false,v->GenerationService.cancel());
-        discard.setVisibility(View.GONE);
-        body.addView(discard);
         status=label("Speech stays on this device.",14,MUTED);
         body.addView(status);
+        ready=group(false);
+        ready.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(ready);
+        queue=group(false);
+        body.addView(queue);
         gap(body,18);
         TextView heading=label("Recordings",24,INK);
         heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
@@ -210,6 +207,7 @@ public class Reader extends Activity {
         }
         setContentView(scroll);
         Expiry.schedule(this);
+        openNotification(getIntent());
     }
 
     private void askLink() {
@@ -235,21 +233,11 @@ public class Reader extends Activity {
     }
 
     private void setBusy(boolean value,String message) {
-        if(!value) {
-            generating=false;
-            regenerating=null;
-        }
         for(View v:new View[]{editor,link,pdf,clear,read,nano,mini}) {
-            if(v==mini && !miniAvailable) continue;
             v.setEnabled(!value);
             v.setAlpha(value?0.65f:1f);
         }
-        read.setText(generating?"Cancel recording":"Read aloud");
-        if(generating) { read.setEnabled(true); read.setAlpha(1f); }
-        if(generating && GenerationService.paused) read.setText("Resume recording");
-        discard.setVisibility(generating && GenerationService.paused ? View.VISIBLE : View.GONE);
         status.setText(message);
-        refresh();
     }
 
     private void importText(Callable<Imports> source) {
@@ -271,86 +259,160 @@ public class Reader extends Activity {
         });
     }
 
-
     private void generate() {
-        if(generating) {
-            if(GenerationService.paused) GenerationService.launch(this,displayed);
-            else GenerationService.cancel();
-            return;
-        }
         String text=editor.getText().toString().trim();
         if(text.isEmpty()) { status.setText("Paste text or import a document first."); return; }
         if(text.matches("https?://\\S+")) { askLink(); return; }
-        if(text.length()>50000) { status.setText("Read up to 50,000 characters at a time."); return; }
-        record(text,editorSource,null,miniAvailable && mini.isChecked()?Kitten.Model.MINI:Kitten.Model.NANO);
+        String source=editorSource;
+        Kitten.Model model=mini.isChecked()?Kitten.Model.MINI:Kitten.Model.NANO;
+        enqueue(null,()->Pending.create(getFilesDir(),null,text,source,model));
+    }
+
+    private boolean inQueue(File entry) {
+        return saving.contains(entry) || GenerationService.queued(entry);
     }
 
     private void regenerate(File entry) {
-        if(!editor.isEnabled()) return;
-        try {
+        if(inQueue(entry)) return;
+        saving.add(entry);
+        refresh();
+        enqueue(entry,()->{
             Wav.Details details=Library.details(entry);
-            if(details.transcript==null) return;
-            Kitten.Model model=Kitten.Model.forRecording(details.model);
-            if(model==Kitten.Model.MINI && !miniAvailable) {
-                new AlertDialog.Builder(this).setTitle("Regenerate with Nano?")
-                        .setMessage("This entry used Mini, which isn’t included in this build.")
-                        .setNegativeButton("Cancel",null)
-                        .setPositiveButton("Use Nano",(d,w)->record(details.transcript,details.source,entry,Kitten.Model.NANO))
-                        .show();
-                return;
+            if(details.transcript==null) throw new IOException("No transcript");
+            return Pending.create(getFilesDir(),entry,details.transcript,details.source,
+                    Kitten.Model.forRecording(details.model));
+        });
+    }
+
+    private void enqueue(File previous,Callable<Pending> save) {
+        if(previous==null) setBusy(true,"Saving to queue…");
+        worker.execute(()->{
+            try {
+                Pending job=save.call();
+                runOnUiThread(()->{
+                    saving.remove(previous);
+                    GenerationService.enqueue(getApplicationContext(),job);
+                    if(isDestroyed() || previous!=null) return;
+                    editor.setText("");
+                    setBusy(false,"Speech stays on this device.");
+                });
+            } catch(Exception e) {
+                runOnUiThread(()->{
+                    if(isDestroyed()) return;
+                    if(previous==null) setBusy(false,"Couldn’t save recording. Check available storage.");
+                    else {
+                        saving.remove(previous);
+                        status.setText("Couldn’t queue this recording. Check the transcript and available storage.");
+                        refresh();
+                    }
+                });
             }
-            record(details.transcript,details.source,entry,model);
-        } catch(IllegalArgumentException e) {
-            Toast.makeText(this,"This recording’s model is unavailable.",Toast.LENGTH_SHORT).show();
-        } catch(IOException e) {
-            Toast.makeText(this,"Couldn’t load transcript.",Toast.LENGTH_SHORT).show();
+        });
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                !=android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications",false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("askedNotifications",true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},2);
         }
     }
 
-    private void record(String text,String source,File previous,Kitten.Model model) {
-        if(service!=null && service.current()!=null) service.stop();
-        try {
-            Pending job=Pending.create(getFilesDir(),previous,text,source,model);
-            GenerationService.launch(this,job);
-            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                    !=android.content.pm.PackageManager.PERMISSION_GRANTED &&
-                    !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications",false)) {
-                getPreferences(MODE_PRIVATE).edit().putBoolean("askedNotifications",true).apply();
-                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},2);
-            }
-        } catch(IOException e) {
-            status.setText("Couldn’t save recording progress. Check available storage.");
-        }
+    private void updateProgress() {
+        Pending job=GenerationService.current;
+        if(job==null || progress==null) return;
+        String state=job.cancelled?"Cancelling…":GenerationService.percent==0?"Preparing…":
+                "Recording · "+GenerationService.percent+"%";
+        progress.setText(job.model.label+" · "+state);
+        progressBar.setProgress(GenerationService.percent);
     }
 
     private void syncGeneration() {
-        Pending job=GenerationService.current;
-        if(job!=null) {
-            progress=GenerationService.percent;
-            boolean changed=displayed!=job || GenerationService.paused || "Resume recording".contentEquals(read.getText());
-            if(changed) {
-                displayed=job;
-                generating=true;
-                regenerating=job.previous;
-                if(job.previous==null && editor.length()==0) {
-                    editor.setText(job.text);
-                    editorSource=job.source;
-                    if(job.model==Kitten.Model.MINI && miniAvailable) mini.setChecked(true);
-                    else nano.setChecked(true);
-                }
-                setBusy(true,GenerationService.message);
-            } else {
-                status.setText(GenerationService.message);
-                if(regenerationButton!=null) regenerationButton.setText("Cancel · "+progress+"%");
-            }
-        } else if(generating || GenerationService.message!=null) {
-            File audio=GenerationService.completed;
-            GenerationService.completed=null;
-            displayed=null;
-            setBusy(false,GenerationService.message);
-            GenerationService.message=null;
-            if(audio!=null && hasWindowFocus() && !isFinishing()) play(audio);
+        queue.removeAllViews();
+        progress=null;
+        progressBar=null;
+        List<Pending> jobs=GenerationService.queue();
+        if(!jobs.isEmpty()) {
+            gap(queue,10);
+            TextView heading=label("Queue · "+jobs.size(),22,INK);
+            heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
+            queue.addView(heading);
         }
+        for(Pending job:jobs) {
+            gap(queue,8);
+            LinearLayout card=group(false);
+            box(card,Color.WHITE,16);
+            card.setPadding(dp(14),dp(8),dp(14),dp(12));
+            String title=Library.title(job.target);
+            LinearLayout row=group(true);
+            LinearLayout info=group(false);
+            TextView name=label(title,17,INK);
+            name.setMaxLines(2);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(name);
+            TextView state=label(job.model.label+" · Waiting",14,MUTED);
+            info.addView(state);
+            flex(row,info);
+            card.addView(row);
+            if(job==GenerationService.current) {
+                progress=state;
+                progressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+                progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(INK));
+                progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(PALE));
+                card.addView(progressBar,-1,dp(8));
+                updateProgress();
+            } else if(job.failed) {
+                state.setText(job.model.label+" · Paused");
+                row=group(true);
+                card.addView(row);
+                Button retry=button("Retry",false,v->{
+                    try { GenerationService.retry(this,job); }
+                    catch(IOException e) { status.setText("Couldn’t resume recording. Check storage."); }
+                });
+                retry.setContentDescription("Retry "+title);
+                flex(row,retry);
+            }
+            Button cancel=button("Cancel",false,v->{
+                try { GenerationService.cancel(job); }
+                catch(IOException e) { status.setText("Couldn’t cancel recording."); }
+            });
+            cancel.setEnabled(!job.cancelled);
+            cancel.setContentDescription("Cancel "+title);
+            row.addView(cancel);
+            queue.addView(card);
+        }
+        refresh();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openNotification(intent);
+    }
+
+    private void openNotification(Intent intent) {
+        File audio=GenerationService.readyAudio(this,intent);
+        if(audio==null) return;
+        GenerationService.completed=audio;
+        showReady();
+        ready.post(()->scroll.smoothScrollTo(0,ready.getTop()));
+    }
+
+    private void showReady() {
+        File audio=GenerationService.completed;
+        if(audio!=null && (!audio.isFile() || Library.expired(audio))) {
+            GenerationService.dismiss(this,audio);
+            audio=null;
+        }
+        if(Objects.equals(ready.getTag(),audio)) return;
+        ready.setTag(audio);
+        ready.removeAllViews();
+        if(audio==null) return;
+        File file=audio;
+        gap(ready,8);
+        LinearLayout row=group(true);
+        box(row,PALE,16);
+        row.setPadding(dp(14),dp(8),dp(10),dp(8));
+        flex(row,label("Ready · "+Library.title(file),16,INK));
+        row.addView(button("Play",true,v->play(file)));
+        ready.addView(row);
     }
 
     private Playback playback() { return service==null ? null : service.current(); }
@@ -408,7 +470,7 @@ public class Reader extends Activity {
             scroll.addView(content);
             AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Recording details").setView(scroll)
                     .setPositiveButton("Close",null);
-            if(!audio.exists() && details.transcript!=null && editor.isEnabled())
+            if(!audio.exists() && details.transcript!=null && !inQueue(file))
                 dialog.setNeutralButton("Regenerate",(d,w)->regenerate(file));
             dialog.show();
         } catch(IOException e) {
@@ -468,7 +530,7 @@ public class Reader extends Activity {
 
     private void refresh() {
         library.removeAllViews();
-        regenerationButton=null;
+        showReady();
         File[] files=Library.scan(getFilesDir());
         File playing=service==null ? null : service.audio();
         if(playing!=null && (!playing.exists() || Library.expired(playing))) {
@@ -486,8 +548,7 @@ public class Reader extends Activity {
             LinearLayout card=group(false);
             box(card,Color.WHITE,16);
             card.setPadding(dp(14),dp(8),dp(14),dp(12));
-            String name=entry.getName();
-            card.addView(label(name.substring(name.indexOf('-')+1,name.lastIndexOf('.')),17,INK));
+            card.addView(label(Library.title(entry),17,INK));
             card.setOnClickListener(v->showDetails(entry));
             long seconds=Library.seconds(entry);
             LinearLayout info=group(true);
@@ -496,20 +557,17 @@ public class Reader extends Activity {
             card.addView(info);
             if(f.equals(playing)) addTransport(card);
             LinearLayout controls=group(true);
-            boolean pending=entry.equals(regenerating);
+            boolean pending=inQueue(entry);
             if(available) {
                 int saved=bookmarks.getInt(key,0);
                 String title=f.equals(playing) ? (service.isPlaying()?"Pause":"Play")
                         : saved>0 ? "Resume · "+Playback.time(saved) : "Play";
                 flex(controls,button(title,false,v->play(f)));
             } else if(pending) {
-                regenerationButton=button(GenerationService.paused?"Resume":"Cancel · "+progress+"%",false,v->generate());
-                flex(controls,regenerationButton);
+                flex(controls,label("In queue",14,MUTED));
             } else {
                 if(Library.canRestore(entry)) {
                     Button restore=button("Regenerate",false,v->regenerate(entry));
-                    restore.setEnabled(editor.isEnabled());
-                    restore.setAlpha(restore.isEnabled()?1f:0.5f);
                     flex(controls,restore);
                 } else flex(controls,label("No saved transcript",14,MUTED));
             }
@@ -517,6 +575,7 @@ public class Reader extends Activity {
                     .setTitle("Delete entry and audio?").setNegativeButton("Cancel",null)
                     .setPositiveButton("Delete",(d,w)->{
                         if(service!=null && f.equals(service.audio())) service.stop();
+                        GenerationService.dismiss(this,f);
                         if(!Library.delete(entry)) status.setText("Couldn’t delete this entry.");
                         refresh();
                     }).show()));
@@ -552,27 +611,24 @@ public class Reader extends Activity {
 
     protected void onResume() {
         super.onResume();
-        GenerationService.listener=this::syncGeneration;
         try {
-            if(GenerationService.current==null) {
-                Pending job=Pending.load(getFilesDir());
-                if(job!=null) GenerationService.launch(this,job);
-            }
-            syncGeneration();
+            GenerationService.resume(this);
         } catch(IOException | IllegalArgumentException e) {
             status.setText("Couldn’t read saved progress.");
         }
-        check.run();
+        GenerationService.listener=generationListener;
+        syncGeneration();
+        timer.postDelayed(check,60000);
     }
 
     protected void onPause() {
         if(service!=null) service.savePosition();
-        GenerationService.listener=null;
+        if(GenerationService.listener==generationListener) GenerationService.listener=null;
         timer.removeCallbacks(check);
         super.onPause();
     }
     protected void onDestroy() {
-        worker.shutdownNow();
+        worker.shutdown();
         super.onDestroy();
     }
 }

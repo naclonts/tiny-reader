@@ -26,7 +26,7 @@ final class Aac {
         this.cancelled=cancelled;
     }
 
-    static long generate(Speech engine,Pending job,BooleanSupplier cancelled,IntConsumer progress)
+    static long generate(Speech engine,Pending job,String text,BooleanSupplier cancelled,IntConsumer progress)
             throws Exception {
         int rate=engine.sampleRate();
         MediaFormat format=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,rate,1);
@@ -39,7 +39,7 @@ final class Aac {
             MediaMuxer muxer=new MediaMuxer(job.output.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             try {
                 Aac writer=new Aac(codec,muxer,rate,cancelled);
-                job.render(engine,(pcm,percent)->{
+                job.render(engine,text,(pcm,percent)->{
                     writer.send(pcm);
                     progress.accept(percent);
                 },cancelled);
