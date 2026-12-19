@@ -1,0 +1,30 @@
+name: Publish the signed Tiny Reader v0.20 APK
+on:
+  push:
+    branches: ['dist/v0.20']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the signed Android release and update manifest
+        working-directory: distribution
+        run: |
+          cat apk.part-* > TinyReader.apk
+          echo '47baa160a039bee3590facca15ac3d328a9dbd7edd651c8900088a531afad415  TinyReader.apk' | sha256sum -c -
+          echo '7035b7832f87e6be5daa240172547e9a61afa8bafe03f20d4ee3580a5387e5d5  update.json' | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs TinyReader.apk | tee certificate
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 7c271769beee54274eac3193c15a1f535e5891d3328ed37bdcc96d7eb03b75a7' certificate
+      - name: Publish on the existing v0.20 tag
+        working-directory: distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/naclonts/tiny-reader/git/ref/tags/v0.20 --jq .object.sha)" = fc01f48a29345260537f9d2a95b860f59e2d78c0
+          gh release create v0.20 --repo naclonts/tiny-reader --verify-tag --title "Tiny Reader v0.20 for Android" \
+            --notes "Download TinyReader.apk for Android 8 or later. This is the first build with the permanent release signing key. Earlier debug builds require a fresh install. Removing a debug build erases local recordings, transcripts and the queue. From v0.20 onward, check for updates in the app below Recordings. The app verifies the update and asks for confirmation before installing." \
+            TinyReader.apk update.json
