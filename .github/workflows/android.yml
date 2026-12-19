@@ -1,6 +1,8 @@
 name: Build Android APK
 on:
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -17,29 +19,63 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Build, test and verify the APK
-        run: ./build.sh --test
+      - name: Build and test without access to the signing key
+        run: ./build.sh --test --unsigned
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned
+          path: build/unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: build
+      - name: Sign with the pinned release certificate
+        env:
+          TINY_READER_KEYSTORE: ${{ secrets.TINY_READER_KEYSTORE }}
+          TINY_READER_PASSWORD: ${{ secrets.TINY_READER_PASSWORD }}
+        run: |
+          export RELEASE_TAG="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            export RELEASE_TAG="v$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)"
+          fi
+          release/sign.sh
       - uses: actions/upload-artifact@v4
         with:
           name: TinyReader
-          path: build/TinyReader.apk
+          path: build/release/
           if-no-files-found: error
           retention-days: 7
 
-  upload:
+  publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: sign
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: TinyReader
-      - name: Attach APK to the matching GitHub release draft
+          path: build/release
+      - name: Publish the tagged release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          test "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          gh release upload "$GITHUB_REF_NAME" TinyReader.apk --repo "$GITHUB_REPOSITORY"
-          sha256sum TinyReader.apk >> "$GITHUB_STEP_SUMMARY"
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: release/publish.sh
