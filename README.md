@@ -2,7 +2,8 @@
 
 Tiny Reader reads pasted text, web articles, and PDFs aloud on Android 8+.
 Choose English or Classical Latin pronunciation with the Otis voice. Both
-Kitten TTS 2 Nano and Mini work offline. Only fetching a link needs internet access.
+Kitten TTS 2 Nano and Mini work offline. Fetching an article, checking for
+updates and downloading them use the internet.
 
 Tiny Reader follows the device’s light or dark setting. Tap the half-filled
 circle beside the title to choose **Parchment** or **Night** instead.
@@ -11,28 +12,30 @@ circle beside the title to choose **Parchment** or **Night** instead.
 
 ## Install on Android
 
-Open `TinyReader.apk` on an arm64 or x86_64 device running Android 8 or later.
-If Android prompts you, allow the browser or file manager to install the app.
-You can turn that permission off afterward.
+[Download TinyReader.apk](https://github.com/naclonts/tiny-reader/releases/latest/download/TinyReader.apk)
+from the [latest GitHub release](https://github.com/naclonts/tiny-reader/releases/latest).
+Open it on an arm64 or x86_64 device running Android 8 or later. If Android
+asks, allow the browser or file manager to install apps. You can turn that
+permission off afterward.
 
-If you're using the Tiny Reader download page, open it in Chrome, tap
-**Download APK**, and keep the tab open. Tap **Save APK** once every part
-has been verified. Open the file ending in `-verified.apk` and choose
-**Update**. You can discard incomplete APKs from Downloads without
-uninstalling Tiny Reader.
+**Moving from a debug build through v0.19** requires a one-time fresh install
+if Android reports a signing conflict. Uninstalling permanently deletes the
+app’s recordings, transcripts, bookmarks and queue. Save anything you need
+before removing an older installation. Android keeps Tiny Reader 2 separate.
 
-If the connection drops, tap **Resume download**. After a reload, tap
-**Download APK** again in the same browser. The page rechecks any parts
-still in the browser cache before downloading the missing ones.
+### Updating from v0.20 onward
 
-To get a fresh APK from GitHub, a maintainer can open
-[Build Android APK](https://github.com/naclonts/tiny-reader/actions/workflows/android.yml),
-choose **Run workflow** on `main`, and wait for the tests to pass.
-Download the **TinyReader** artifact and unzip it to find the APK.
+Tiny Reader checks the latest GitHub release when you open the app, at most
+once per day. You can disable this or tap **Check for updates** below your
+recordings. The request sends no text or recording data.
 
-Builds use a debug signing key. Android requires the same key for in-place
-updates. Keep `build/debug.jks` for local rebuilds. Each GitHub Actions run
-creates a new key. Uninstalling an older build erases its recordings and transcripts.
+Tap **Download** when a newer version is offered. The app checks the size,
+SHA-256, package, version and signing certificate. Finish unsaved edits and
+pause any recording before tapping **Install**. Android may ask you to allow
+installs from Tiny Reader. Return to the app and tap **Install** again, then
+confirm the update. Android retains your library and queue. You can also
+install the latest GitHub APK over the release build. If Android rejects an
+update, keep the existing installation and check the signer.
 
 ## Recording and playback
 
@@ -159,8 +162,36 @@ On Linux, install JDK 17, Python 3.9+, curl, zip, Android SDK Platform 35, and B
 ./build.sh
 ```
 
-The first build downloads both models and their dependencies. The signed
-APK is written to `build/TinyReader.apk`.
+The first build downloads both models and their dependencies. The local debug
+APK is written to `build/TinyReader.apk`. Keep this build separate from your
+release device. Its debug key cannot update a release build.
+
+### Publishing a release
+
+Keep the original encrypted `tiny-reader.p12` and its password backed up
+separately outside the repository. Never regenerate the signing key. The
+public certificate SHA-256 is
+`7c271769beee54274eac3193c15a1f535e5891d3328ed37bdcc96d7eb03b75a7`.
+
+1. Once, set the repository Actions secrets `TINY_READER_KEYSTORE` (base64
+   of the encrypted PKCS12 file) and `TINY_READER_PASSWORD`. On a trusted
+   computer with GitHub CLI authenticated as the owner, JDK 17 and OpenSSL,
+   run `release/configure.sh /path/to/private-directory`. This directory
+   must contain `tiny-reader.p12` and `password.txt`. Keep both private.
+2. Increment both `versionCode` and `versionName` in AndroidManifest.xml.
+   Merge the reviewed changes into main. Run **Build Android APK** manually
+   to test signing without publishing from a branch.
+3. Tag the reviewed commit with the exact version, e.g. `git tag v0.21`,
+   then `git push origin v0.21`. The tag workflow builds, tests, verifies the
+   pinned signer, and publishes `TinyReader.apk` and `update.json` together.
+   Only tag trusted commits. Never reuse version codes or replace assets in
+   a published release.
+
+For a manual release, run `release/local.sh v0.21 /path/to/private-directory`
+using the matching version. Outputs are under `build/release/`. If the
+workflow is unavailable, publish these two files on the matching GitHub tag
+with `RELEASE_TAG=v0.21 release/publish.sh`. A missing or mismatched key stops
+signing. No debug key is substituted.
 
 ### Optional download page
 

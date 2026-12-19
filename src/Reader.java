@@ -51,6 +51,10 @@ public class Reader extends Activity {
     private LinearLayout queue,ready;
     private TextView progress;
     private Button listenNow;
+    private LinearLayout updateCard;
+    private TextView updateMessage;
+    private Button updateAction,checkUpdates;
+    private final Runnable updateListener=this::showUpdate;
     private ProgressBar progressBar;
     private ScrollView scroll;
     private final GenerationService.Listener generationListener=new GenerationService.Listener() {
@@ -254,6 +258,18 @@ public class Reader extends Activity {
         body.setPadding(dp(16),dp(18),dp(16),dp(32));
         scroll.addView(body);
         masthead(body);
+        updateCard=group(false);
+        updateCard.setPadding(dp(12),dp(8),dp(12),dp(12));
+        updateCard.setBackground(box(CARD));
+        updateMessage=label("",15,INK);
+        updateAction=button("",true,v->{
+            if(Updates.ready()) Updates.install(this);
+            else Updates.download(this);
+        });
+        updateCard.addView(updateMessage);
+        updateCard.addView(updateAction,-1,-2);
+        updateCard.setVisibility(View.GONE);
+        body.addView(updateCard);
         LinearLayout options=group(false);
         options.setBackground(box(CARD));
         options.addView(modelPicker());
@@ -333,9 +349,32 @@ public class Reader extends Activity {
         } catch(android.content.pm.PackageManager.NameNotFoundException ignored) {
             // The version is optional if package metadata is unavailable.
         }
+        checkUpdates=button("Check for updates",false,v->{
+            Updates.check(this,true);
+            scroll.post(()->scroll.smoothScrollTo(0,0));
+        });
+        body.addView(checkUpdates,-1,-2);
+        CheckBox auto=new CheckBox(this);
+        auto.setText("Check GitHub daily when I open the app");
+        auto.setTextColor(MUTED);
+        auto.setTextSize(14);
+        auto.setMinHeight(dp(48));
+        auto.setChecked(Updates.prefs(this).getBoolean("automatic",true));
+        auto.setOnCheckedChangeListener((button,enabled)->Updates.prefs(this).edit().putBoolean("automatic",enabled).apply());
+        body.addView(auto);
         setContentView(scroll);
         Expiry.schedule(this);
         if(draft==null) openNotification(getIntent());
+    }
+
+    private void showUpdate() {
+        Updates.Release release=Updates.available();
+        checkUpdates.setEnabled(!Updates.busy());
+        updateMessage.setText(Updates.message());
+        updateCard.setVisibility(Updates.message().isEmpty()?View.GONE:View.VISIBLE);
+        updateAction.setVisibility(release!=null && !Updates.busy() ? View.VISIBLE : View.GONE);
+        if(release!=null) updateAction.setText(Updates.ready() ? "Install v"+release.version :
+                "Download v"+release.version+" · "+Math.round(release.size/1000000f)+" MB");
     }
 
     private void askLink() {
@@ -884,6 +923,9 @@ public class Reader extends Activity {
     };
     @Override protected void onStart() {
         super.onStart();
+        Updates.attach(updateListener);
+        showUpdate();
+        Updates.check(this,false);
         bound=bindService(new Intent(this,PlaybackService.class),connection,BIND_AUTO_CREATE);
     }
 
@@ -892,6 +934,7 @@ public class Reader extends Activity {
         service=null;
         if(bound) unbindService(connection);
         bound=false;
+        Updates.detach(updateListener);
         super.onStop();
     }
 

@@ -30,7 +30,15 @@ javac -encoding UTF-8 --release 8 -cp "$ANDROID_JAR:ort/classes.jar:pdf/classes.
 jar cf "$out/app.jar" -C "$out/classes" .
 d8 --min-api 26 --lib "$ANDROID_JAR" --output "$out/dex" "$out/app.jar" ort/classes.jar pdf/classes.jar cache/jsoup.jar
 (cd "$out"; zip -q -r base.apk lib; zip -q -j base.apk dex/*.dex)
-zipalign -f 4 "$out/base.apk" "$out/aligned.apk"
+zipalign -f -P 16 4 "$out/base.apk" "$out/aligned.apk"
+if [[ " $* " == *" --unsigned "* ]]; then
+    cp "$out/aligned.apk" unsigned.apk
+    exit 0
+fi
+if [[ ${GITHUB_REF:-} == refs/tags/v* ]]; then
+    echo 'Refusing to sign a version tag with a debug key' >&2
+    exit 1
+fi
 if [[ ! -f debug.jks ]]; then
     keytool -genkeypair -keystore debug.jks -alias tiny -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Tiny Reader Debug"
 fi

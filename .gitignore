@@ -1,1 +1,6 @@
 /build/
+
+__pycache__/
+*.jks
+*.p12
+*.keystore
