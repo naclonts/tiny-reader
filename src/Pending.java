@@ -13,7 +13,8 @@ import java.util.function.BooleanSupplier;
 /** One queue entry. Only the active recording needs its transcript in memory. */
 final class Pending {
     final File dir,target,output;
-    final boolean regenerate;
+    final boolean regenerate,smart;
+    final LiveAudio live;
     final String source;
     final Kitten.Model model;
     final Speech.Mode mode;
@@ -24,8 +25,10 @@ final class Pending {
     volatile boolean cancelled,paused;
     volatile int progress;
 
-    private Pending(File dir,File target,boolean regenerate,String source,Kitten.Model model,Speech.Mode mode) {
+    private Pending(File dir,File target,boolean regenerate,String source,Kitten.Model model,Speech.Mode mode,boolean smart) {
         this.dir=dir;
+        this.smart=smart;
+        live=new LiveAudio(dir);
         this.target=target;
         this.regenerate=regenerate;
         this.source=source;
@@ -73,6 +76,8 @@ final class Pending {
         props.setProperty("regenerate",Boolean.toString(previous!=null));
         props.setProperty("model",model.name());
         props.setProperty("mode",mode.name());
+        // Save the planner with the request. Older queues resume at their original boundaries.
+        props.setProperty("smart","true");
         props.setProperty("source",source);
         File tmp=new File(dir,"request.tmp");
         try {
@@ -87,7 +92,7 @@ final class Pending {
             if(!tmp.renameTo(new File(dir,"request"))) throw new IOException("Cannot persist request");
             syncDirectory(dir);
             syncDirectory(files);
-            return new Pending(dir,target,previous!=null,source,model,mode);
+            return new Pending(dir,target,previous!=null,source,model,mode,true);
         } catch(IOException e) {
             clear(dir);
             throw e;
@@ -106,7 +111,8 @@ final class Pending {
         File target=new File(dir.getParentFile(),props.getProperty("target"));
         return new Pending(dir,target,Boolean.parseBoolean(props.getProperty("regenerate")),
                 props.getProperty("source"),Kitten.Model.valueOf(props.getProperty("model")),
-                Speech.Mode.valueOf(props.getProperty("mode",Speech.Mode.LEGACY_ENGLISH.name())));
+                Speech.Mode.valueOf(props.getProperty("mode",Speech.Mode.LEGACY_ENGLISH.name())),
+                Boolean.parseBoolean(props.getProperty("smart")));
     }
 
     static synchronized List<Pending> load(File files) throws IOException {
@@ -200,8 +206,7 @@ final class Pending {
         clear(dir);
     }
 
-    private static final String PCM_PREFIX="v2-";
-    private File phrase(int i) { return new File(dir,PCM_PREFIX+i+".pcm"); }
+    String bookmark() { return dir.getName(); }
 
     // Each checkpoint has a one-byte progress header and mono 16-bit samples.
     // Only scan sizes on demand, off the UI thread.
@@ -209,7 +214,7 @@ final class Pending {
         long bytes=0;
         int count=savedPhrases;
         for(int i=0;i<count;i++) {
-            long size=phrase(i).length()-1;
+            long size=live.phrase(i).length()-1;
             if(size<=0 || (size&1)!=0) break;
             bytes+=size;
         }
@@ -217,14 +222,14 @@ final class Pending {
     }
 
     int savedPercent() {
-        String[] parts=dir.list((folder,name)->name.startsWith(PCM_PREFIX) && name.endsWith(".pcm"));
+        String[] parts=dir.list((folder,name)->name.startsWith(LiveAudio.PREFIX) && name.endsWith(".pcm"));
         savedPhrases=0;
         if(parts==null || parts.length==0) return 0;
         // Only a contiguous prefix can be reused if a file was lost.
         Set<String> names=new HashSet<>(Arrays.asList(parts));
-        while(names.contains(PCM_PREFIX+savedPhrases+".pcm")) savedPhrases++;
+        while(names.contains(LiveAudio.PREFIX+savedPhrases+".pcm")) savedPhrases++;
         if(savedPhrases==0) return 0;
-        try(FileInputStream in=new FileInputStream(phrase(savedPhrases-1))) {
+        try(FileInputStream in=new FileInputStream(live.phrase(savedPhrases-1))) {
             return Math.max(0,Math.min(99,in.read()));
         } catch(IOException ignored) { return 0; }
     }
@@ -239,9 +244,9 @@ final class Pending {
         stage=Failure.Stage.RESTORE;
         replayed=0;
         int completed=0;
-        while(phrase(completed).exists()) {
+        while(live.phrase(completed).exists()) {
             check(cancelled);
-            File file=phrase(completed++);
+            File file=live.phrase(completed++);
             try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
                 int percent=in.read();
                 long size=file.length()-1;
@@ -254,6 +259,7 @@ final class Pending {
                 in.readFully(bytes);
                 short[] pcm=new short[bytes.length/2];
                 ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm);
+                live.append(completed-1,pcm.length);
                 replayed=completed;
                 sink.write(pcm,percent);
             }
@@ -273,8 +279,9 @@ final class Pending {
                 out.write(bytes);
                 out.getFD().sync();
             }
-            if(!tmp.renameTo(phrase(next[0]++))) throw new IOException("Cannot save progress");
+            if(!tmp.renameTo(live.phrase(next[0]))) throw new IOException("Cannot save progress");
             syncDirectory(dir);
+            live.append(next[0]++,pcm.length);
             savedPhrases=next[0];
             progress=Math.min(99,percent);
             stage=Failure.Stage.ENCODE;

@@ -10,15 +10,17 @@ import java.nio.*;
 /** Scroll the recording's actual peaks beneath a fixed playhead. No microphone access. */
 final class Waveform extends View {
     private final File audio;
+    private final LiveAudio live;
     private final Playback playback;
     private final int played,ahead;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect clip=new Rect();
     private Decoder decoder;
 
-    Waveform(Context context,File audio,Playback playback,int played,int ahead) {
+    Waveform(Context context,File audio,LiveAudio live,Playback playback,int played,int ahead) {
         super(context);
         this.audio=audio;
+        this.live=live;
         this.playback=playback;
         this.played=played;
         this.ahead=ahead;
@@ -63,7 +65,7 @@ final class Waveform extends View {
         try { ms=playback.position(); }
         catch(IllegalStateException released) { stop(); return; }
         if(decoder==null) {
-            decoder=new Decoder(audio,playback.duration,ms);
+            decoder=new Decoder(audio,live,playback.duration,ms);
             decoder.start();
         } else if(decoder.failed) {
             post(()->setVisibility(GONE));
@@ -95,14 +97,17 @@ final class Waveform extends View {
     // sleep between windows, and publish each completed buffer in one assignment.
     private static final class Decoder extends Thread {
         private final File audio;
+        private final LiveAudio live;
         private final int duration;
+        private long indexed;
         private int position;
         private volatile WaveformPeaks peaks;
         private volatile boolean failed;
 
-        Decoder(File audio,int duration,int position) {
+        Decoder(File audio,LiveAudio live,int duration,int position) {
             super("Waveform");
             this.audio=audio;
+            this.live=live;
             this.duration=duration;
             this.position=position;
         }
@@ -110,18 +115,35 @@ final class Waveform extends View {
         synchronized WaveformPeaks request(int ms) {
             position=ms;
             WaveformPeaks current=peaks;
-            if(current==null || !current.covers(position,duration)) notifyAll();
+            if(!covered()) notifyAll();
             return current;
         }
 
+        private boolean covered() {
+            if(peaks==null) return false;
+            if(live==null) return peaks.covers(position,duration);
+            return peaks.covers(position,live.duration()) &&
+                    (indexed>=live.frames() || indexed*1000/Kitten.SAMPLE_RATE>=(long)position+WaveformPeaks.RADIUS);
+        }
+
         private synchronized WaveformPeaks next() throws InterruptedException {
-            while(peaks!=null && peaks.covers(position,duration)) wait();
+            while(covered()) wait();
             return new WaveformPeaks(position);
         }
 
         @Override public void run() {
             try {
-                if(Library.legacy(audio)) {
+                if(live!=null) {
+                    while(!isInterrupted()) {
+                        WaveformPeaks window=next();
+                        long frames=live.frames();
+                        window.readLive(live,frames);
+                        synchronized(this) {
+                            indexed=frames;
+                            peaks=window;
+                        }
+                    }
+                } else if(Library.legacy(audio)) {
                     while(!isInterrupted()) {
                         WaveformPeaks window=next();
                         window.readWav(audio);

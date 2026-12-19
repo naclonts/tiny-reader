@@ -11,7 +11,7 @@ import android.view.KeyEvent;
 import java.io.*;
 
 /** Started for playback, bound only while the library is visible. All calls run on the main thread. */
-public final class PlaybackService extends Service {
+public class PlaybackService extends Service implements GenerationService.Monitor {
     static final String BOOKMARKS="playback";
     private static final String CHANNEL="listening";
     private static final int ID=20;
@@ -30,6 +30,10 @@ public final class PlaybackService extends Service {
     private boolean resumeOnGain;
     private MediaSession session;
     private MediaPlayer player;
+    private Pending liveJob;
+    private LiveTransport live;
+    private boolean listening,waiting;
+    private PowerManager.WakeLock liveWake;
     private File playing;
     private Playback playback;
     private SharedPreferences bookmarks;
@@ -51,7 +55,25 @@ public final class PlaybackService extends Service {
     private void update(String message) { if(listener!=null) listener.changed(message); }
     File audio() { return playing; }
     Playback current() { return playback; }
-    boolean isPlaying() { return player!=null && player.isPlaying(); }
+    boolean isPlaying() { return live!=null ? listening : player!=null && player.isPlaying(); }
+    boolean waiting() { return waiting; }
+    Pending liveJob() { return liveJob; }
+
+    static void listen(Context context,Pending job) {
+        context.startForegroundService(new Intent(context,PlaybackService.class)
+                .setAction(OPEN).putExtra("job",job.dir.getName())
+                .putExtra("audio",Library.audio(job.target).getName()));
+    }
+
+    static void transferBookmark(Context context,Pending job,File audio) {
+        SharedPreferences store=context.getSharedPreferences(BOOKMARKS,MODE_PRIVATE);
+        int ms=store.getInt(job.bookmark(),0);
+        if(ms>0) {
+            SharedPreferences.Editor edit=store.edit().remove(job.bookmark());
+            if(ms<job.live.duration()) edit.putInt(Playback.key(audio),ms);
+            edit.apply();
+        }
+    }
 
     static void open(Context context,File audio) {
         context.startForegroundService(new Intent(context,PlaybackService.class)
@@ -69,25 +91,40 @@ public final class PlaybackService extends Service {
         String action=intent==null ? null : intent.getAction();
         if(OPEN.equals(action)) {
             try {
+                String id=intent.getStringExtra("job");
+                Pending selected=null;
+                if(id!=null) for(Pending job:GenerationService.queue()) {
+                    if(job.dir.getName().equals(id) && job.live.duration()>0 && !job.cancelled) {
+                        selected=job;
+                        break;
+                    }
+                }
+                // A tap on Listen now can arrive just after the final file was published.
                 String name=intent.getStringExtra("audio");
                 if(name==null || name.contains("/") || !(name.endsWith(".wav") || name.endsWith(".m4a")))
                     throw new IOException("Invalid recording");
                 File audio=new File(getFilesDir(),name);
-                if(!audio.isFile() || Library.expired(audio)) throw new IOException("Missing recording");
-                GenerationService.dismiss(this,audio);
+                if(selected==null) {
+                    if(!audio.isFile() || Library.expired(audio)) throw new IOException("Missing recording");
+                    GenerationService.dismiss(this,audio);
+                }
                 HeadsetReceiver.remember(this,null);
-                if(!audio.equals(playing)) {
+                if(selected!=null ? selected!=liveJob : !audio.equals(playing)) {
                     savePosition();
                     releasePlayer();
                     // Promote before preparing audio or requesting audio focus.
                     foreground();
-                    prepare(audio);
+                    if(selected==null) prepare(audio);
+                    else {
+                        prepareLive(selected);
+                        startSession();
+                    }
                 }
                 setPlaying(true);
             } catch(IOException | RuntimeException e) {
                 finish("Couldn’t play this recording.");
             }
-        } else if(player==null) {
+        } else if(playback==null) {
             stopSelf(startId); // A stale media notification cannot restart playback.
         } else if(PLAY.equals(action)) setPlaying(true);
         else if(PAUSE.equals(action)) setPlaying(false);
@@ -95,6 +132,113 @@ public final class PlaybackService extends Service {
         else if(BACK.equals(action)) playback.skip(-Playback.STEP_MS);
         else if(AHEAD.equals(action)) playback.skip(Playback.STEP_MS);
         return START_NOT_STICKY;
+    }
+
+    LiveTransport createTransport(LiveAudio source,Runnable error) {
+        return new LivePlayer(speechAudio,source,timer,error);
+    }
+
+    private void prepareLive(Pending job) {
+        liveJob=job;
+        live=createTransport(job.live,()->{
+            if(liveJob!=job) return;
+            savePosition();
+            finish("Couldn’t play saved audio. Recording can continue.");
+        });
+        playback=new Playback(job.live.duration(),live::position,ms->{
+            live.seek(ms);
+            if(session!=null) publishState();
+        },ms->bookmark(job.bookmark(),ms),true);
+        playback.restore(bookmarks.getInt(job.bookmark(),0));
+        GenerationService.listening=this;
+        timer.post(monitor);
+    }
+
+    @Override public void changed() {
+        if(liveJob==null) return;
+        for(Pending job:GenerationService.queue()) {
+            if(!job.dir.equals(liveJob.dir) || job.cancelled) continue;
+            // A restarted generation service may have reloaded the same job from disk.
+            if(job!=liveJob && job.live.duration()>0) {
+                savePosition();
+                boolean resume=listening;
+                releaseLive();
+                prepareLive(job);
+                if(resume) playLive();
+                updateDuration();
+                update(null);
+            }
+            return;
+        }
+        bookmarks.edit().remove(liveJob.bookmark()).apply();
+        finish(null);
+    }
+
+    // Keep the session, audio focus, user pause and headset controls across publication.
+    @Override public boolean published(Pending job,File audio) {
+        if(liveJob==null || !job.dir.equals(liveJob.dir)) return false;
+        boolean resume=listening;
+        int ms=playback.position();
+        if(ms>=job.live.duration()) {
+            bookmark(Playback.key(audio),0);
+            finish(null);
+            return true;
+        }
+        bookmark(Playback.key(audio),ms);
+        releaseLive();
+        try {
+            prepare(audio);
+            if(resume) player.start();
+            updateDuration();
+            publishState();
+            getSystemService(NotificationManager.class).notify(ID,notification());
+            update(null);
+            return true;
+        } catch(IOException | RuntimeException e) {
+            finish("Recording finished. Resume it from Recordings.");
+            return false;
+        }
+    }
+
+    // New phrases can become available without a change in the integer completion percentage.
+    private final Runnable monitor=new Runnable() {
+        public void run() {
+            if(live==null) return;
+            int duration=liveJob.live.duration();
+            if(playback.duration!=duration) {
+                playback.duration=duration;
+                updateDuration();
+                publishState();
+            }
+            boolean caughtUp=listening && playback.position()>=duration;
+            if(caughtUp && (liveJob.failed() || liveJob.paused || liveJob!=GenerationService.current)) setPlaying(false);
+            else if(caughtUp!=waiting) {
+                waiting=caughtUp;
+                publishState();
+                getSystemService(NotificationManager.class).notify(ID,notification());
+                update(null);
+            }
+            if(live!=null) timer.postDelayed(this,500);
+        }
+    };
+
+    private void playLive() {
+        if(liveWake==null) liveWake=getSystemService(PowerManager.class)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"TinyReader:Playback");
+        if(!liveWake.isHeld()) liveWake.acquire();
+        listening=true;
+        live.play();
+    }
+
+    private void releaseLive() {
+        timer.removeCallbacks(monitor);
+        if(GenerationService.listening==this) GenerationService.listening=null;
+        if(live!=null) live.release();
+        live=null;
+        liveJob=null;
+        playing=null;
+        waiting=listening=false;
+        if(liveWake!=null && liveWake.isHeld()) liveWake.release();
     }
 
     private void prepare(File audio) throws IOException {
@@ -123,7 +267,7 @@ public final class PlaybackService extends Service {
             playback.seekComplete();
             publishState();
         });
-        startSession();
+        if(session==null) startSession();
         playback.restore(bookmarks.getInt(key,0));
     }
 
@@ -145,7 +289,7 @@ public final class PlaybackService extends Service {
                 .setCategory(Notification.CATEGORY_TRANSPORT).setOnlyAlertOnce(true).setShowWhen(false);
         if(session==null) return builder.setContentText("Preparing playback…").build();
         boolean active=isPlaying();
-        return builder.setContentText(active?"Playing recording":"Paused")
+        return builder.setContentText(waiting?"Waiting for more audio…":active?"Playing recording":"Paused")
                 .setOngoing(active).setDeleteIntent(command(STOP))
                 .addAction(android.R.drawable.ic_media_rew,"Back 15 seconds",command(BACK))
                 .addAction(active?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,
@@ -168,10 +312,7 @@ public final class PlaybackService extends Service {
         session.setPlaybackToLocal(speechAudio);
         session.setSessionActivity(openReader());
         HeadsetReceiver.register(this,session);
-        // Keep the passage and filename off lock screens and paired displays.
-        session.setMetadata(new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE,"Tiny Reader")
-                .putLong(MediaMetadata.METADATA_KEY_DURATION,player.getDuration()).build());
+        updateDuration();
         session.setCallback(new MediaSession.Callback() {
             @Override public boolean onMediaButtonEvent(Intent intent) {
                 KeyEvent event=intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
@@ -199,14 +340,21 @@ public final class PlaybackService extends Service {
         },timer);
     }
 
+    private void updateDuration() {
+        // Keep the passage and filename off lock screens and paired displays.
+        session.setMetadata(new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE,"Tiny Reader")
+                .putLong(MediaMetadata.METADATA_KEY_DURATION,playback.duration).build());
+    }
+
     private void publishState() {
         boolean active=isPlaying();
         PlaybackState.Builder state=new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_PLAY |
                         PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO |
                         PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD)
-                .setState(active ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        playback.position(),active ? 1f : 0f);
+                .setState(waiting ? PlaybackState.STATE_BUFFERING : active ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                        playback.position(),active && !waiting ? 1f : 0f);
         // Android 13+ derives its media buttons from PlaybackState.
         if(Build.VERSION.SDK_INT>=33) {
             state.addCustomAction(BACK,"Back 15 seconds",android.R.drawable.ic_media_rew);
@@ -223,18 +371,23 @@ public final class PlaybackService extends Service {
     }
 
     private void changePlayback(boolean shouldPlay,boolean interrupted) {
-        if(player==null) return;
+        if(playback==null) return;
         try {
-            if(Library.expired(playing)) { stop(); return; }
+            if(playing!=null && Library.expired(playing)) { stop(); return; }
             if(shouldPlay==isPlaying()) return;
             timer.removeCallbacks(pausedTimeout);
             if(shouldPlay) {
                 if(focus==null && !requestFocus()) { finish("Audio is busy. Try playing again."); return; }
                 resumeOnGain=false;
-                player.start();
+                if(live!=null) playLive();
+                else player.start();
                 timer.postDelayed(checkpoint,5000);
             } else {
-                player.pause();
+                if(live!=null) {
+                    waiting=listening=false;
+                    live.pause();
+                    if(liveWake!=null && liveWake.isHeld()) liveWake.release();
+                } else player.pause();
                 timer.removeCallbacks(checkpoint);
                 savePosition();
                 resumeOnGain=interrupted;
@@ -306,7 +459,7 @@ public final class PlaybackService extends Service {
 
     private final Runnable checkpoint=new Runnable() {
         public void run() {
-            if(!playing.exists() || Library.expired(playing)) { stop(); return; }
+            if(playing!=null && (!playing.exists() || Library.expired(playing))) { stop(); return; }
             savePosition();
             timer.postDelayed(this,5000);
         }
@@ -327,6 +480,7 @@ public final class PlaybackService extends Service {
     private void releasePlayer() {
         timer.removeCallbacks(checkpoint);
         timer.removeCallbacks(pausedTimeout);
+        releaseLive();
         playback=null;
         if(session!=null) {
             session.setCallback(null);

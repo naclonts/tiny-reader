@@ -7,7 +7,7 @@ Kitten TTS 2 Nano and Mini work offline. Only fetching a link needs internet acc
 Tiny Reader follows the device’s light or dark setting. Tap the half-filled
 circle beside the title to choose **Parchment** or **Night** instead.
 
-<img src="docs/tiny-reader.png" alt="Playback waveform in Parchment" width="300"> <img src="docs/night.png" alt="Classical Latin selected in Night mode" width="300">
+<img src="docs/tiny-reader.png" alt="Listen now in the Parchment queue" width="300"> <img src="docs/night.png" alt="Listening while recording in Night mode" width="300">
 
 ## Install on Android
 
@@ -47,15 +47,45 @@ use line breaks between paragraphs. Check the imported character count and
 review the text before queuing. Fetch the link again if a previous import
 missed part of the page. **Regenerate** uses the transcript already saved.
 
-You can keep listening while the queue runs. When a recording is ready,
-tap **Play** in the app. Allow notifications to get an alert for each recording
-in the background. Tapping the alert opens that recording without playing it.
+### Listening while recording
+
+As soon as the first phrase is saved, tap **Listen now** on the queue item.
+The button shows how much audio is ready, even before a long book reaches 1%.
+You can seek through that audio as the recording grows. If you catch up,
+playback waits and continues automatically when more audio arrives.
+
+**Pause audio** lets recording continue. **Pause recording** lets you keep
+listening to the saved portion. If you reach the end of that portion, resume
+the recording or tap **Retry** if it failed, then tap **Resume audio**.
+Listening uses the saved phrases and needs no extra copy of the book.
+
+When recording finishes, the player switches to the finished file and keeps
+your place. If you paused playback, it stays paused. For other completed
+recordings, tap **Play** or **Resume** in the library. Allow notifications
+for background completion alerts. Tapping an alert opens the recording
+without playing it.
+
+### Reading rhythm
+
+New recordings use up to 384 model tokens per phrase, up from 180.
+Tiny Reader prefers to finish a sentence, then looks for punctuation or
+the start of a clause. It avoids leaving short words like “the” and “to”
+at the end of a phrase. It trims excess silence at joins and no longer
+inserts an ellipsis to force a pause.
+
+Single line wraps and PDF page turns carry no pause of their own. Paragraph
+breaks and recognized chapter headings get a longer pause. PDF layout is
+inferred from spacing, so check the imported text for unusual layouts.
+
+Queue items created before v0.19 keep their original phrase boundaries so
+they can resume safely. Import an older PDF again to use the new layout
+handling. **Regenerate** uses the text already stored in the transcript.
 
 ### Managing the queue
 
 - Drag the **≡** handle to reorder recordings, or tap it for move options.
   Changing the order leaves the current recording running.
-- **Pause** keeps an item’s progress and lets the next available one start.
+- **Pause** or **Pause recording** keeps an item’s progress and lets the next available one start.
   **Resume** returns the item to its place in the queue. To fit in a short
   article, move it to the top, pause the long recording, then resume the
   long one once the short one starts.
@@ -69,7 +99,7 @@ Reader. It restores your queue order and leaves manually paused items paused.
 
 ### Recovering a recording
 
-Tiny Reader splits text into short phrases and saves each one before encoding
+Tiny Reader splits text into phrases and saves each one before encoding
 it. If a recording fails, the queue moves on. Tap **Why it stopped** on the
 **Needs retry** item to check the last failure, model, free space and saved
 audio. For example, a storage error shows how much space was free when it
@@ -106,10 +136,11 @@ without the recording title or transcript.
 Brief interruptions such as navigation prompts pause playback until Android
 returns audio focus. A manual pause, headphone disconnect or permanent focus
 loss cancels automatic resume. After ten minutes paused, the playback service
-shuts down. A headset play press can reopen the same recording at its saved
-position if Android still routes media buttons to Tiny Reader.
+shuts down. For a finished recording, a headset play press can reopen it at
+its saved position if Android still routes media buttons to Tiny Reader.
+For an unfinished recording, use **Resume audio** in the queue.
 
-Tap **Play** to show the seek bar. The waveform scrolls past a central
+Tap **Play** or **Listen now** to show the seek bar. The waveform scrolls past a central
 playhead using the audio in the recording. It stops when paused, scrolled
 out of view or in the background. No microphone permission is needed.
 
@@ -151,6 +182,8 @@ to exercise the queue, notifications and background playback under Robolectric o
 These optional tests download Android framework jars into `build/lifecycle`
 and simulate 45 minutes of screen-off playback, activity recreation,
 headset and notification controls, interruptions, saved positions and cleanup.
+They also check playback while recording, catching up to the latest phrase,
+and switching to the finished file.
 
 ## Pronunciation
 

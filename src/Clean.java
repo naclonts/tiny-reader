@@ -68,11 +68,34 @@ final class Clean {
         return row.replaceFirst("^\\d{1,4}\\s+","# ").replaceFirst("\\s+\\d{1,4}$"," #");
     }
 
+    private static final Pattern PAGE_NUMBER=Pattern.compile(
+            "(?i)[–—-]?\\s*(?:page\\s*)?\\d{1,5}(?:\\s*(?:of|/)\\s*\\d+)?\\s*[–—-]?");
+    private static final Pattern HEADING=Pattern.compile(
+            "(?i)(?:chapter|book|part|volume|liber|caput|pars)\\s+(?:[ivxlcdm]+|\\d+)[.:]?");
+
     static String pdf(List<String> pages) {
         Map<String,Integer> counts=new HashMap<>();
         List<String[]> lines=new ArrayList<>();
         for(String page:pages) {
-            String[] rows=page.trim().split("[ \\t]*[\\r\\n]+[ \\t]*");
+            // Ignore folios before identifying running titles. A page number
+            // can be above the header or below the footer on its own line.
+            String[] rows=page.trim().split("\\r\\n?|\\n");
+            int first=rows.length,last=-1;
+            for(int i=0;i<rows.length;i++) {
+                String row=rows[i].trim();
+                if(PAGE_NUMBER.matcher(row).matches()) row="";
+                rows[i]=row;
+                if(!row.isEmpty()) {
+                    first=Math.min(first,i);
+                    last=i;
+                }
+            }
+            if(last<0) continue;
+            // Don't mistake a repeated line of prose next to a folio for
+            // a running title unless there's a gap between it and the body.
+            if(first>0 && first<last && !rows[first+1].isEmpty()) first=0;
+            if(last<rows.length-1 && last>first && !rows[last-1].isEmpty()) last=rows.length-1;
+            rows=Arrays.copyOfRange(rows,first,last+1);
             lines.add(rows);
             Set<String> edges=new HashSet<>();
             edges.add(edgeKey(rows[0]));
@@ -80,18 +103,26 @@ final class Clean {
             for(String edge:edges) counts.merge(edge,1,Integer::sum);
         }
         StringBuilder text=new StringBuilder();
+        boolean afterHeading=false;
         for(String[] rows:lines) {
+            // A turn of the page is just another line wrap. Only preserve
+            // blank lines between body rows on the same page.
+            boolean body=false,paragraph=false;
             for(int i=0;i<rows.length;i++) {
                 String row=rows[i];
+                if(row.isEmpty()) { paragraph=body; continue; }
                 if(i==0 || i==rows.length-1) {
                     String key=edgeKey(row);
                     int threshold=key.equals(row) ? Math.max(2,pages.size()/2) : Math.max(3,pages.size()/3);
                     if(counts.get(key)>=threshold) continue;
                 }
-                if(row.matches("(?i)[–—-]?\\s*(?:page\\s*)?\\d{1,5}(?:\\s*(?:of|/)\\s*\\d+)?\\s*[–—-]?")) continue;
-                text.append(row).append('\n');
+                boolean heading=HEADING.matcher(row).matches();
+                if(text.length()>0) text.append(paragraph || heading || afterHeading ? "\n\n" : "\n");
+                text.append(row);
+                body=true;
+                paragraph=false;
+                afterHeading=heading;
             }
-            text.append('\n');
         }
         return citations(text.toString()
                 .replaceAll("(?<=\\p{L})[-\\u00ad\\u2010]\\n{1,2}(?=\\p{Ll})","")

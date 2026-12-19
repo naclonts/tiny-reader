@@ -120,6 +120,7 @@ public class GenerationServiceTest {
         await(()->details.getText().toString().contains("Saved audio"));
         String message=details.getText().toString();
         assertTrue(message.contains("0h 00m 03s"));
+        await(()->GenerationService.queue().get(0).live.duration()==3000);
         assertTrue(message.contains("Reason unavailable"));
         assertTrue(message.contains("1 saved phrase") && message.contains("48%"));
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();

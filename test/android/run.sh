@@ -21,4 +21,4 @@ mvn -q -f "$root/test/android/pom.xml" org.apache.maven.plugins:maven-dependency
 cp="classes:$(cat cp):monitor.jar:espresso.jar:android-all-15-robolectric-12650502.jar:../ort/classes.jar:../pdf/classes.jar:../cache/jsoup.jar"
 javac -encoding UTF-8 -cp "$cp" -d classes "$root"/src/*.java "$root"/test/android/*Test.java
 java -Drobolectric.offline=true -Drobolectric.usePreinstrumentedJars=false -Drobolectric.dependency.dir="$out" \
-    -cp "$cp" org.junit.runner.JUnitCore app.tinyreader.PlaybackServiceTest app.tinyreader.GenerationServiceTest
+    -cp "$cp" org.junit.runner.JUnitCore app.tinyreader.PlaybackServiceTest app.tinyreader.GenerationServiceTest app.tinyreader.LivePlayerTest app.tinyreader.ListeningTest

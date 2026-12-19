@@ -8,12 +8,18 @@ import java.util.function.IntSupplier;
 /** One player, with its own seek queue and persistent bookmark. */
 final class Playback {
     static final int STEP_MS=15_000;
-    final int duration;
+    int duration;
+    private final boolean growing;
     private final IntSupplier current;
     private final IntConsumer seekPlayer,store;
     private int inFlight=-1, target=-1;
 
     Playback(int duration,IntSupplier current,IntConsumer seekPlayer,IntConsumer store) {
+        this(duration,current,seekPlayer,store,false);
+    }
+
+    Playback(int duration,IntSupplier current,IntConsumer seekPlayer,IntConsumer store,boolean growing) {
+        this.growing=growing;
         this.duration=Math.max(0,duration);
         this.current=current;
         this.seekPlayer=seekPlayer;
@@ -37,11 +43,11 @@ final class Playback {
 
     void save() {
         int ms=position();
-        store.accept(ms<duration ? ms : 0);
+        store.accept(growing || ms<duration ? ms : 0);
     }
 
     void restore(int ms) {
-        if(ms>0 && ms<duration) seek(ms);
+        if(ms>0 && (growing || ms<duration)) seek(ms);
         else if(ms!=0) store.accept(0);
     }
 
@@ -50,7 +56,11 @@ final class Playback {
     void seek(long ms) {
         target=(int)Math.max(0,Math.min(ms,duration));
         save();
-        if(inFlight<0) sendSeek();
+        if(growing) {
+            // PCM seeks are immediate. The available end is a valid bookmark.
+            seekPlayer.accept(target);
+            target=-1;
+        } else if(inFlight<0) sendSeek();
     }
 
     // MediaPlayer seeks asynchronously. Accumulate rapid taps against the

@@ -31,6 +31,12 @@ public class GenerationService extends Service {
         void progress();
     }
     static Listener listener;
+    // Independent of the Activity. Lock-screen playback must also see cancellation and publication.
+    interface Monitor {
+        void changed();
+        boolean published(Pending job,File audio);
+    }
+    static Monitor listening;
     private Future<?> task;
     private PowerManager.WakeLock wake;
     private volatile boolean destroyed;
@@ -41,7 +47,10 @@ public class GenerationService extends Service {
         return false;
     }
 
-    private static void update() { if(listener!=null) listener.changed(); }
+    private static void update() {
+        if(listening!=null) listening.changed();
+        if(listener!=null) listener.changed();
+    }
 
     private static void restore(Context context) throws IOException {
         if(loaded) return;
@@ -50,6 +59,10 @@ public class GenerationService extends Service {
         jobs.clear();
         jobs.addAll(restored);
         loaded=true;
+        for(Pending job:restored) if(job.savedPhrases>0) worker.execute(()->{
+            job.live.restore(job.savedPhrases);
+            main.post(()->{ if(jobs.contains(job)) update(); });
+        });
     }
 
     private static boolean selectNext() {
@@ -229,10 +242,16 @@ public class GenerationService extends Service {
     private void progress(Pending job,int value) {
         int rebuilding=job.stage==Failure.Stage.RESTORE && job.savedPhrases>0 ?
                 (int)(100L*job.replayed/job.savedPhrases) : -1;
+        boolean first=job.savedPhrases==1 && rebuilding<0;
         main.post(()->{
             if(destroyed || job.cancelled || job.paused || current!=job) return;
+            // For a long book the first listenable phrase can arrive well before 1%.
+            if(first) update();
             int progress=Math.min(99,value);
-            if(rebuilding==restorePercent && progress<=percent) return;
+            if(rebuilding==restorePercent && progress<=percent) {
+                if(rebuilding<0 && listener!=null) listener.progress();
+                return;
+            }
             restorePercent=rebuilding;
             percent=Math.max(percent,progress);
             getSystemService(NotificationManager.class).notify(ID,notification());
@@ -242,7 +261,7 @@ public class GenerationService extends Service {
     }
 
     long synthesize(Pending job,String text) throws Exception {
-        try(Speech engine=new Kitten(getAssets()::open,job.model,mapWeights(job.model),job.mode)) {
+        try(Speech engine=new Kitten(getAssets()::open,job.model,mapWeights(job.model),job.mode,job.smart)) {
             return Aac.generate(engine,job,text,()->job.cancelled || job.paused || destroyed,p->progress(job,p));
         }
     }
@@ -258,8 +277,19 @@ public class GenerationService extends Service {
             job.stage=Failure.Stage.PUBLISH;
             File audio=Library.publishTo(job.target,job.regenerate,job.output,seconds,
                     new Wav.Details(job.model.description(),"Otis",job.source,text,job.mode));
-            try { job.discard(); } catch(IOException ignored) { }
-            main.post(()->finish(job,audio,null));
+            main.post(()->{
+                // Switch an active listener to the finished file before deleting its PCM.
+                PlaybackService.transferBookmark(this,job,audio);
+                boolean inPlayer=listening!=null && listening.published(job,audio);
+                worker.execute(()->{
+                    try { job.discard(); } catch(IOException ignored) { }
+                });
+                if(!destroyed && current==job && !inPlayer) {
+                    completed=audio;
+                    notifyReady(audio);
+                }
+                finish(job,audio,null);
+            });
         } catch(Exception | OutOfMemoryError e) {
             long free=job.dir.getUsableSpace();
             job.output.delete();
@@ -287,10 +317,6 @@ public class GenerationService extends Service {
         else if(!job.paused && failure!=null) job.fail(failure);
         current=null;
         task=null;
-        if(audio!=null) {
-            completed=audio;
-            notifyReady(audio);
-        }
         next();
     }
 

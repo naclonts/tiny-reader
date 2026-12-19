@@ -39,6 +39,7 @@ public class ResumeTest {
         check(rendered.equals(Arrays.asList(0,1,2)));
         // Losing the encoder after a successful checkpoint must retain that phrase.
         check(request.savedPhrases==3 && request.stage==Failure.Stage.ENCODE);
+        check(request.live.frames()==9);
         request.fail(Failure.describe(request.stage,
                 new IOException("private text",new IOException("ENOSPC: /private/file")),1234));
         check(request.failure.contains("Not enough storage") && !request.failure.contains("private"));
@@ -56,9 +57,11 @@ public class ResumeTest {
         Properties props=new Properties();
         try(InputStream in=new FileInputStream(oldRequest)) { props.load(in); }
         props.remove("mode");
+        props.remove("smart");
         try(OutputStream out=new FileOutputStream(oldRequest)) { props.store(out,null); }
         List<Pending> restoredQueue=Pending.load(files);
-        check(restoredQueue.get(2).mode==Speech.Mode.LEGACY_ENGLISH);
+        check(restoredQueue.get(2).mode==Speech.Mode.LEGACY_ENGLISH && !restoredQueue.get(2).smart);
+        check(restoredQueue.get(0).smart && restoredQueue.get(1).smart);
         check(restoredQueue.get(1).mode==Speech.Mode.ENGLISH);
         check(restoredQueue.get(0).mode==Speech.Mode.LATIN);
         check(restoredQueue.size()==3 && restoredQueue.get(0).target.equals(second.target));
@@ -93,6 +96,7 @@ public class ResumeTest {
             received.add((int)pcm[0]);
         },()->false);
         check(rendered.equals(Arrays.asList(0,1,2,3,4)) && received.equals(rendered));
+        check(resumed.live.frames()==15);
         Files.write(resumed.output.toPath(),new byte[]{1,2});
         File audio=Library.publishTo(resumed.target,false,resumed.output,100,
                 new Wav.Details(engine.model(),engine.voice(),resumed.source,text));

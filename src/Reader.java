@@ -35,21 +35,22 @@ public class Reader extends Activity {
     private boolean bound;
     private final PlaybackService.Listener playbackListener=message->{
         if(message!=null) status.setText(message);
-        refresh();
+        syncGeneration();
     };
     private final ServiceConnection connection=new ServiceConnection() {
         public void onServiceConnected(ComponentName name,IBinder binder) {
             service=((PlaybackService.LocalBinder)binder).service();
             service.attach(playbackListener);
-            refresh();
+            syncGeneration();
         }
         public void onServiceDisconnected(ComponentName name) {
             service=null;
-            refresh();
+            syncGeneration();
         }
     };
     private LinearLayout queue,ready;
     private TextView progress;
+    private Button listenNow;
     private ProgressBar progressBar;
     private ScrollView scroll;
     private final GenerationService.Listener generationListener=new GenerationService.Listener() {
@@ -451,7 +452,9 @@ public class Reader extends Activity {
         int restore=GenerationService.restorePercent;
         String state=job.cancelled?"Cancelling…":job.paused?"Pausing…":
                 restore>=0?"Rebuilding saved audio · "+restore+"%":
-                GenerationService.percent==0?"Preparing…":"Recording · "+GenerationService.percent+"%";
+                GenerationService.percent>0?"Recording · "+GenerationService.percent+"%":
+                job.savedPhrases==0?"Preparing…":"Recording · <1%";
+        if(listenNow!=null) listenNow.setText(listenLabel(job));
         progress.setText(job.model.label+" · "+job.mode.label+" · "+state);
         progressBar.setProgress(restore>=0 ? restore : GenerationService.percent);
     }
@@ -489,6 +492,7 @@ public class Reader extends Activity {
         queue.removeAllViews();
         progress=null;
         progressBar=null;
+        listenNow=null;
         List<Pending> jobs=GenerationService.queue();
         if(!jobs.isEmpty()) {
             gap(queue,10);
@@ -545,6 +549,12 @@ public class Reader extends Activity {
         catch(IOException e) { status.setText("Couldn’t cancel recording."); }
     }
 
+    private String listenLabel(Pending job) {
+        int saved=bookmarks.getInt(job.bookmark(),0);
+        return saved>0 ? "Resume audio · "+Playback.time(saved) :
+                "Listen now · "+Playback.time(job.live.duration())+" ready";
+    }
+
     private void addJob(LinearLayout list,Pending job,int index,int count) {
         boolean active=job==GenerationService.current;
         boolean stopping=active && (job.cancelled || job.paused);
@@ -585,7 +595,33 @@ public class Reader extends Activity {
             card.addView(details,-1,-2);
             gap(card,6);
         }
+        boolean listenable=job.live.duration()>0 && !job.cancelled;
+        if(listenable) {
+            boolean selected=service!=null && service.liveJob()==job;
+            boolean playing=selected && service.isPlaying();
+            if(selected) {
+                if(service.waiting()) card.addView(label("Caught up · Waiting for more audio…",14,MUTED));
+                else if(!playing && (job.paused || job.failed()) && playback().position()>=job.live.duration())
+                    card.addView(label("Caught up · "+(job.failed()?"Retry":"Resume recording")+" to hear more.",14,MUTED));
+                addTransport(card);
+                if(playing && job.dir.equals(revealPlayer)) reveal(card);
+            }
+            String listen=playing ? "Pause audio" : selected ? "Resume audio" : listenLabel(job);
+            Button audio=button(listen,true,v->{
+                revealPlayer=playing ? null : job.dir;
+                if(service!=null && service.liveJob()==job) service.setPlaying(!service.isPlaying());
+                else try { PlaybackService.listen(this,job); }
+                catch(RuntimeException ex) {
+                    revealPlayer=null;
+                    status.setText("Couldn’t start playback. Try again.");
+                }
+            });
+            if(active && !selected) listenNow=audio;
+            card.addView(audio,-1,-2);
+            gap(card,6);
+        }
         String action=job.failed()?"Retry":job.paused?"Resume":"Pause";
+        if(listenable && !job.failed()) action+=" recording";
         Button toggle=button(action,false,v->{
             if(job.failed()) retry(job);
             else pauseRecording(job,!job.paused);
@@ -708,8 +744,9 @@ public class Reader extends Activity {
 
     private void addTransport(LinearLayout card) {
         Playback active=playback();
-        if(service.isPlaying())
-            card.addView(new Waveform(this,service.audio(),active,ACCENT,MUTED),-1,dp(48));
+        Pending job=service.liveJob();
+        if(service.isPlaying() && !service.waiting())
+            card.addView(new Waveform(this,service.audio(),job==null ? null : job.live,active,ACCENT,MUTED),-1,dp(48));
         SeekBar bar=new SeekBar(this);
         bar.setMax(active.duration);
         bar.setContentDescription("Recording position");
@@ -720,12 +757,12 @@ public class Reader extends Activity {
         LinearLayout row=group(true);
         TextView elapsed=label("",14,INK);
         elapsed.setGravity(Gravity.CENTER);
-        String total=Playback.time(bar.getMax());
+
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             private boolean dragging;
             public void onStartTrackingTouch(SeekBar view) { dragging=true; }
             public void onProgressChanged(SeekBar view,int ms,boolean user) {
-                elapsed.setText(Playback.time(ms)+" / "+total);
+                elapsed.setText(Playback.time(ms)+" / "+Playback.time(view.getMax()));
                 if(user && !dragging && playback()==active) active.seek(ms);
             }
             public void onStopTrackingTouch(SeekBar view) {
@@ -748,14 +785,31 @@ public class Reader extends Activity {
         gap(card,8);
         int position=active.position();
         bar.setProgress(position);
-        elapsed.setText(Playback.time(position)+" / "+total);
+        elapsed.setText(Playback.time(position)+" / "+Playback.time(bar.getMax()));
         bar.postDelayed(new Runnable() {
             public void run() {
                 if(!bar.isAttachedToWindow() || active!=playback()) return;
-                if(!bar.isPressed()) bar.setProgress(active.position());
+                if(!bar.isPressed()) {
+                    if(bar.getMax()!=active.duration) {
+                        bar.setMax(active.duration);
+                        elapsed.setText(Playback.time(active.position())+" / "+Playback.time(active.duration));
+                    }
+                    bar.setProgress(active.position());
+                }
                 bar.postDelayed(this,500);
             }
         },500);
+    }
+
+    // Adding a waveform and transport can push controls below the viewport.
+    private void reveal(View card) {
+        revealPlayer=null;
+        card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob) {
+                v.removeOnLayoutChangeListener(this);
+                v.requestRectangleOnScreen(new Rect(0,0,r-l,b-t));
+            }
+        });
     }
 
     private void refresh() {
@@ -768,6 +822,7 @@ public class Reader extends Activity {
             return;
         }
         Set<String> stale=new HashSet<>(bookmarks.getAll().keySet());
+        for(Pending job:GenerationService.queue()) stale.remove(job.bookmark());
         Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
         for(File entry:files) {
             File f=Library.audio(entry);
@@ -811,16 +866,7 @@ public class Reader extends Activity {
                     }).show()));
             card.addView(controls);
             library.addView(card);
-            // The ready banner may be far above this recording in a long queue.
-            if(f.equals(revealPlayer) && f.equals(playing) && service.isPlaying()) {
-                revealPlayer=null;
-                card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-                    public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob) {
-                        v.removeOnLayoutChangeListener(this);
-                        v.requestRectangleOnScreen(new Rect(0,0,r-l,b-t));
-                    }
-                });
-            }
+            if(f.equals(revealPlayer) && f.equals(playing) && service.isPlaying()) reveal(card);
         }
         if(!stale.isEmpty()) {
             SharedPreferences.Editor edit=bookmarks.edit();

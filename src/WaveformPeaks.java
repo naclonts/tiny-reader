@@ -43,6 +43,17 @@ final class WaveformPeaks {
         return (float)Math.sqrt(peaks[(int)((ms-start)/STEP)]/32768f);
     }
 
+    void readLive(LiveAudio live,long frames) throws IOException {
+        long frame=start*RATE/1000,limit=Math.min(frames,end*RATE/1000);
+        short[] samples=new short[RATE];
+        while(frame<limit) {
+            int n=live.read(frame,samples);
+            if(n==0) break;
+            add(frame*1_000_000/RATE,ShortBuffer.wrap(samples,0,n));
+            frame+=n;
+        }
+    }
+
     void readWav(File file) throws IOException {
         // Legacy recordings have a fixed header and may have a transcript after the PCM.
         try(RandomAccessFile in=new RandomAccessFile(file,"r")) {

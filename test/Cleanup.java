@@ -31,9 +31,25 @@ public class Cleanup {
         if(!mixed.equals("Before\n\nRead this now.\n\nStart\n\nQuoted text.\n\nEnd\n\nFirst\n\nNested\n\nAfter\n\nFinal words"))
             throw new AssertionError(mixed);
         String pdf=Clean.pdf(Arrays.asList("Journal\nSome hyphen-\nated words².1\nPage 1 of 2","Journal\nIn 2024 we ran 5 miles.\n2"));
-        if(!pdf.equals("Some hyphenated words.\n\nIn 2024 we ran 5 miles.")) throw new AssertionError(pdf);
+        if(!pdf.equals("Some hyphenated words. In 2024 we ran 5 miles.")) throw new AssertionError(pdf);
         String pages=Clean.pdf(Arrays.asList("Author Name 1\nTra\u00ad\ndition,21 and",
                 "Author Name 2\nsub\u00adsisted or consump‐\ntion","Author Name 3\nChapter 3"));
-        if(!pages.equals("Tradition, and\n\nsubsisted or consumption\n\nChapter 3")) throw new AssertionError(pages);
+        if(!pages.equals("Tradition, and subsisted or consumption\n\nChapter 3")) throw new AssertionError(pages);
+
+        // A page turn, even after an abbreviation or across an empty page,
+        // must give the phrase planner the same text as continuous prose.
+        String continuous=Clean.pdf(Arrays.asList("The king ordered St.", "John to pro-", "3", "claim the edict."));
+        if(!continuous.equals("The king ordered St. John to proclaim the edict.")) throw new AssertionError(continuous);
+        // PDFBox's paragraph markers around running titles and page numbers
+        // should disappear with them, but gaps within the prose should remain.
+        String prose=Clean.pdf(Arrays.asList(
+                "1\r\nA medieval reader\r\n\r\nLet those who have\r\nsworn allegiance\r\n   \r\nto the Crown\r\n\r\nPage 1 of 2",
+                "2\nA medieval reader\n\nkeep their oath.\n\n\nThen came the king.\n\nPage 2 of 2"));
+        if(!prose.equals("Let those who have sworn allegiance\n\nto the Crown keep their oath.\n\nThen came the king."))
+            throw new AssertionError(prose);
+        String chapters=Clean.pdf(Arrays.asList("Finis.", "LIBER IV\nIn princi\u00ad", "pio erat Verbum."));
+        if(!chapters.equals("Finis.\n\nLIBER IV\n\nIn principio erat Verbum.")) throw new AssertionError(chapters);
+        String refrain=Clean.pdf(Arrays.asList("One\nand all.\n\nPage 1", "Two\nand all.\n\nPage 2"));
+        if(!refrain.equals("One and all. Two and all.")) throw new AssertionError(refrain);
     }
 }

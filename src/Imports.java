@@ -68,6 +68,10 @@ final class Imports {
             PDDocument doc=PDDocument.load(in,memory)) {
             PDFTextStripper stripper=new PDFTextStripper();
             stripper.setSortByPosition(true);
+            // PDFBox already writes one newline at line wraps. Add a second
+            // for paragraphs, with room for widely spaced lines of prose.
+            stripper.setDropThreshold(4f);
+            stripper.setParagraphEnd("\n");
             stripper.setPageEnd("\f");
             return new Imports(Clean.pdf(Arrays.asList(stripper.getText(doc).split("\f"))),pdfSource(c,uri));
         }
