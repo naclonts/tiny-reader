@@ -1,10 +1,13 @@
 # Tiny Reader
 
-Tiny Reader reads English text, web articles, and PDFs aloud on Android 8+.
-Choose Kitten TTS 2 Nano or Mini with the Otis voice. Both models work offline.
-Only fetching a link needs internet access.
+Tiny Reader reads pasted text, web articles, and PDFs aloud on Android 8+.
+Choose English or Classical Latin pronunciation with the Otis voice. Both
+Kitten TTS 2 Nano and Mini work offline. Only fetching a link needs internet access.
 
-<img src="docs/tiny-reader.png" alt="Tiny Reader with a recording ready to play and two more in the queue" width="320">
+Tiny Reader follows the device’s light or dark setting. Tap the half-filled
+circle beside the title to choose **Parchment** or **Night** instead.
+
+<img src="docs/tiny-reader.png" alt="Playback waveform in Parchment" width="300"> <img src="docs/night.png" alt="Classical Latin selected in Night mode" width="300">
 
 ## Install on Android
 
@@ -33,9 +36,10 @@ creates a new key. Uninstalling an older build erases its recordings and transcr
 
 ## Recording and playback
 
-Paste text, tap **Fetch link** or choose **Open PDF**. Pick a model and tap
-**Add to queue**. The editor clears once the request is saved, so you can
-add another recording right away. Each keeps its own text, source and model.
+Paste text, tap **Fetch link** or choose **Open PDF**. Pick a model and a
+pronunciation language, then tap **Add to queue**. The editor clears once
+the request is saved, so you can add another recording right away. Each
+keeps its own text, source, model and language.
 Tiny Reader records one item at a time, starting with the first available item in the queue.
 
 **Fetch link** imports a single HTTPS page, including older documents that
@@ -105,7 +109,11 @@ loss cancels automatic resume. After ten minutes paused, the playback service
 shuts down. A headset play press can reopen the same recording at its saved
 position if Android still routes media buttons to Tiny Reader.
 
-Tap **Play** to show the seek bar. Drag it or tap **−15 s** and **+15 s** to
+Tap **Play** to show the seek bar. The waveform scrolls past a central
+playhead using the audio in the recording. It stops when paused, scrolled
+out of view or in the background. No microphone permission is needed.
+
+Drag the seek bar or tap **−15 s** and **+15 s** to
 move while playing or paused. Each recording saves its place on this device
 when you switch, pause or leave the app. Tap **Resume** to return to the
 displayed time. Finished and regenerated recordings start from the beginning.
@@ -146,11 +154,34 @@ headset and notification controls, interruptions, saved positions and cleanup.
 
 ## Pronunciation
 
+### English
+
+Tiny Reader uses nearby words and punctuation to pick between pronunciations.
+Try “I live near a theater that plays live music” or “They record the record.”
+It also softens “to” in connected speech and uses a fuller vowel before a
+pause. These rules can still guess wrong when the sentence is ambiguous.
+
 Nano and Mini share an offline English pronunciation pipeline. It recognizes
 initialisms like US and PDF, looks up words in the Kitten and Misaki dictionaries,
 and derives missing possessives, plurals, past tenses and -ing forms from known
 words. Remaining words use Flite 2.2's English letter-to-sound rules. These
 predictions are approximate, especially for names and non-English text.
+
+### Classical Latin
+
+Choose **Classical Latin** before queuing a passage. The selection applies to
+the entire recording. For a book alternating between English and Latin, queue
+the passages separately. The app remembers the last selection.
+
+Try “Vēnī, vīdī, vīcī.” Latin mode uses hard *c* and *g*, pronounces consonantal
+*v* like English *w*, and reads *ae* like the vowel in “eye.” A small offline
+dictionary supplies vowel lengths for common words, including forms found in
+medieval religious texts. Spelling and syllable rules cover unfamiliar words.
+Macrons can distinguish words such as *venī* and *vēnī*. An acute accent can
+mark stress. Otis is trained on English, so vowel length and rolled *r* are
+approximate.
+
+### Checking pronunciation
 
 Run `./build.sh --test` to check text cleanup, pronunciation, playback,
 recording and resume behavior, and synthesize a short sample with both
@@ -164,5 +195,7 @@ Use UTF-8 text, with form feeds between pages to exercise PDF cleanup.
 The report prints token counts and lists predicted and spelled words. The
 app does not log them.
 
-Regenerate saved recordings to hear the new pronunciations. Reimport a PDF
-to apply updated text extraction.
+Existing audio stays unchanged. Jobs queued before v0.18 finish with their
+original English rules to preserve saved phrase boundaries. To hear the new
+rules, queue the text again or regenerate a recording after its audio expires.
+Regeneration reuses the saved language and assumes English for older entries.

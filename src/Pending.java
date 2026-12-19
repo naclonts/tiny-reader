@@ -16,6 +16,7 @@ final class Pending {
     final boolean regenerate;
     final String source;
     final Kitten.Model model;
+    final Speech.Mode mode;
     String failure;
     Failure.Stage stage=Failure.Stage.START;
     volatile int savedPhrases;
@@ -23,12 +24,13 @@ final class Pending {
     volatile boolean cancelled,paused;
     volatile int progress;
 
-    private Pending(File dir,File target,boolean regenerate,String source,Kitten.Model model) {
+    private Pending(File dir,File target,boolean regenerate,String source,Kitten.Model model,Speech.Mode mode) {
         this.dir=dir;
         this.target=target;
         this.regenerate=regenerate;
         this.source=source;
         this.model=model;
+        this.mode=mode;
         output=new File(dir,"output.part");
         failure=Failure.read(new File(dir,"failed"));
     }
@@ -48,7 +50,11 @@ final class Pending {
         return dirs;
     }
 
-    static synchronized Pending create(File files,File previous,String text,String source,Kitten.Model model)
+    static Pending create(File files,File previous,String text,String source,Kitten.Model model) throws IOException {
+        return create(files,previous,text,source,model,Speech.Mode.ENGLISH);
+    }
+
+    static synchronized Pending create(File files,File previous,String text,String source,Kitten.Model model,Speech.Mode mode)
             throws IOException {
         long id=System.currentTimeMillis();
         for(File dir:folders(files)) {
@@ -66,6 +72,7 @@ final class Pending {
         props.setProperty("target",target.getName());
         props.setProperty("regenerate",Boolean.toString(previous!=null));
         props.setProperty("model",model.name());
+        props.setProperty("mode",mode.name());
         props.setProperty("source",source);
         File tmp=new File(dir,"request.tmp");
         try {
@@ -80,7 +87,7 @@ final class Pending {
             if(!tmp.renameTo(new File(dir,"request"))) throw new IOException("Cannot persist request");
             syncDirectory(dir);
             syncDirectory(files);
-            return new Pending(dir,target,previous!=null,source,model);
+            return new Pending(dir,target,previous!=null,source,model,mode);
         } catch(IOException e) {
             clear(dir);
             throw e;
@@ -98,7 +105,8 @@ final class Pending {
         }
         File target=new File(dir.getParentFile(),props.getProperty("target"));
         return new Pending(dir,target,Boolean.parseBoolean(props.getProperty("regenerate")),
-                props.getProperty("source"),Kitten.Model.valueOf(props.getProperty("model")));
+                props.getProperty("source"),Kitten.Model.valueOf(props.getProperty("model")),
+                Speech.Mode.valueOf(props.getProperty("mode",Speech.Mode.LEGACY_ENGLISH.name())));
     }
 
     static synchronized List<Pending> load(File files) throws IOException {
@@ -254,7 +262,7 @@ final class Pending {
         stage=Failure.Stage.SPEECH;
         check(cancelled);
         int[] next={completed};
-        engine.speakFrom(Numbers.expand(text),completed,(pcm,percent)->{
+        engine.speakFrom(mode==Speech.Mode.LATIN ? text : Numbers.expand(text),completed,(pcm,percent)->{
             check(cancelled);
             stage=Failure.Stage.SAVE;
             File tmp=new File(dir,"phrase.tmp");

@@ -54,6 +54,111 @@ final class Pronunciation {
 
     static Matcher tokens(String normalized) { return TOKEN.matcher(normalized); }
 
+    private static Set<String> cues(String list) {
+        return new HashSet<>(Arrays.asList(list.split(" ")));
+    }
+    private static final Set<String> VERB_CUES=cues("i you he she it we they who thou ye to will would shall should "+
+            "can could may might must do does did don't doesn't didn't can't won't i'll we'll they'll let's");
+    private static final Set<String> NOUN_CUES=cues("a an the this that these those my your his her its our their whose "+
+            "thy every each another some any no one");
+    private static final Set<String> LIVE_NOUNS=cues("music concert show shows event events feed stream broadcast "+
+            "performance performances audience television radio video coverage recording wire animals ammunition");
+    private static final Set<String> LIVE_VERB_FOLLOWERS=cues("in on at by for with among under as here there together well "+
+            "forever and near without through to according");
+
+    Context context(String normalized) { return new Context(normalized); }
+
+    // One context per transcript. Feed it every match, including punctuation,
+    // even when skipping saved phrases. Lookahead never moves the caller's cursor.
+    final class Context {
+        private final Matcher ahead;
+        private String previous="", prior="";
+
+        private Context(String text) { ahead=tokens(text); }
+
+        Result lookup(Matcher match) {
+            String token=match.group();
+            if(";:,.!?".contains(token)) {
+                previous=prior="";
+                return null;
+            }
+            String word=token.toLowerCase(Locale.US);
+            String form=reading(word,match.end());
+            prior=previous;
+            previous=word;
+            byte[] variant=form==null ? null : words.get("@"+form+":"+word);
+            return variant==null ? Pronunciation.this.lookup(token) : new Result(Source.DICTIONARY,variant);
+        }
+
+        private String next(int end) {
+            return ahead.find(end) && !";:,.!?".contains(ahead.group()) ? ahead.group() : "";
+        }
+
+        private String reading(String word,int end) {
+            boolean verb=VERB_CUES.contains(previous), noun=NOUN_CUES.contains(previous);
+            switch(word) {
+                case "to": {
+                    String following=next(end);
+                    if(following.isEmpty()) return "end";
+                    // Check actual phones, e.g. an hour starts with a vowel,
+                    // but a university starts with the consonant /j/.
+                    for(byte phone:Pronunciation.this.lookup(following).phones) {
+                        if((phone&255)==156 || (phone&255)==157) continue; // stress
+                        for(byte vowel:words.get("@vowels")) if(phone==vowel) return "vowel";
+                        break;
+                    }
+                    return "weak";
+                }
+                case "live": {
+                    String following=next(end).toLowerCase(Locale.US);
+                    if(LIVE_NOUNS.contains(following) ||
+                            (previous.equals("it") && prior.matches("watch|watched|saw|see|hear|heard|stream|streamed")))
+                        return "noun";
+                    if(verb || previous.equals("let") || previous.equals("long")) return "verb";
+                    if(noun || previous.matches("is|are|was|were|go|goes|going|went|broadcast|watch|watched|perform|performed|we're|it's"))
+                        return "noun";
+                    return LIVE_VERB_FOLLOWERS.contains(following) ? "verb" : "noun";
+                }
+                case "lives":
+                    if(noun || previous.matches("save|saved|lost|many|more|human|of")) return "noun";
+                    return verb || LIVE_VERB_FOLLOWERS.contains(next(end).toLowerCase(Locale.US)) ? "verb" : "noun";
+                case "read": case "reread": {
+                    if(previous.matches("had|have|has|was|were|been|already|just|yesterday|he|she|it|i've|we've|they've") ||
+                            prior.equals("yesterday")) return "past";
+                    for(int i=0;i<3;i++) {
+                        String following=next(end);
+                        if(following.isEmpty()) break;
+                        if(following.equalsIgnoreCase("yesterday")) return "past";
+                        end=ahead.end();
+                    }
+                    return verb || previous.isEmpty() || previous.matches("always|often|usually") ? "base" : null;
+                }
+                case "lead":
+                    if(!verb && (previous.matches("of|molten|heavy|pure") ||
+                            next(end).toLowerCase(Locale.US).matches("paint|pipe|pipes|poisoning|pencil|bullets?|ore|metal")))
+                        return null;
+                    return "verb";
+                case "wind": case "tear": case "tears": case "close": {
+                    String following=next(end).toLowerCase(Locale.US);
+                    if(word.equals("close") && following.equals("to")) return null;
+                    return verb || (!noun && (NOUN_CUES.contains(following) || following.equals("up"))) ? "verb" : "noun";
+                }
+                case "wound":
+                    return !noun && next(end).toLowerCase(Locale.US).matches("up|around|through|down|the|his|her|a") ? "past" : "base";
+                case "used":
+                    return next(end).equalsIgnoreCase("to") ? "past" : "base";
+                case "learned":
+                    return noun || next(end).toLowerCase(Locale.US).matches("man|men|woman|women|scholars?|doctors?") ? "adj" : null;
+                case "bass":
+                    return next(end).toLowerCase(Locale.US).matches("guitar|drum|note|voice|player|line|singer") ? "adj" : null;
+                case "minute":
+                    return next(end).toLowerCase(Locale.US).matches("details?|particles?|differences?|quantities") ? "adj" : null;
+                default:
+                    return verb ? "verb" : noun ? "noun" : null;
+            }
+        }
+    }
+
     Result lookup(String token) {
         String word=token.toLowerCase(Locale.US);
         if(token.indexOf('.')>=0 || INITIALS.matcher(token).matches())

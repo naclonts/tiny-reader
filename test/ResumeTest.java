@@ -27,7 +27,7 @@ public class ResumeTest {
         };
         String text=String.join("",Collections.nCopies(100000,"青\nA"));
         Pending request=Pending.create(files,null,text,"PDF · file.pdf",Kitten.Model.NANO);
-        Pending second=Pending.create(files,null,text,"Article",Kitten.Model.MINI);
+        Pending second=Pending.create(files,null,text,"Article",Kitten.Model.MINI,Speech.Mode.LATIN);
         check(!request.target.equals(second.target));
         // An older build may have left audio with different phrase boundaries.
         Files.write(new File(request.dir,"0.pcm").toPath(),new byte[]{80,0,0});
@@ -50,7 +50,17 @@ public class ResumeTest {
         File staging=new File(files,"queue.tmp");
         Files.write(staging.toPath(),new byte[]{1,2});
         Pending later=Pending.create(files,null,"New article","Pasted text",Kitten.Model.NANO);
+        // Requests from before v0.18 have no mode, and may already contain
+        // phrases generated with a different token count.
+        File oldRequest=new File(later.dir,"request");
+        Properties props=new Properties();
+        try(InputStream in=new FileInputStream(oldRequest)) { props.load(in); }
+        props.remove("mode");
+        try(OutputStream out=new FileOutputStream(oldRequest)) { props.store(out,null); }
         List<Pending> restoredQueue=Pending.load(files);
+        check(restoredQueue.get(2).mode==Speech.Mode.LEGACY_ENGLISH);
+        check(restoredQueue.get(1).mode==Speech.Mode.ENGLISH);
+        check(restoredQueue.get(0).mode==Speech.Mode.LATIN);
         check(restoredQueue.size()==3 && restoredQueue.get(0).target.equals(second.target));
         check(restoredQueue.get(1).paused && restoredQueue.get(1).progress==60);
         check(!request.output.exists() && !new File(request.dir,"phrase.tmp").exists());

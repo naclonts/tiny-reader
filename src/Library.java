@@ -44,7 +44,10 @@ final class Library {
             in.readLong(); // duration in seconds
             boolean hasTranscript=in.readBoolean();
             String model=readField(in), voice=readField(in), source=readField(in);
-            return new Wav.Details(model,voice,source,hasTranscript?readField(in):null);
+            String text=hasTranscript ? readField(in) : null;
+            // Older entries end after the transcript. Regenerate those with current English rules.
+            boolean latin=in.getFilePointer()<in.length() && in.readBoolean();
+            return new Wav.Details(model,voice,source,text,latin ? Speech.Mode.LATIN : Speech.Mode.ENGLISH);
         }
     }
 
@@ -74,6 +77,7 @@ final class Library {
                 writeField(out,details.voice);
                 writeField(out,details.source);
                 if(details.transcript!=null) writeField(out,details.transcript);
+                out.writeBoolean(details.mode==Speech.Mode.LATIN);
             }
             if(!tmp.setLastModified(created) || !tmp.renameTo(entry)) throw new IOException("Cannot save entry");
         } finally { tmp.delete(); }

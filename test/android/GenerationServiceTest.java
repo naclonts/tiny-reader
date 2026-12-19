@@ -289,23 +289,30 @@ public class GenerationServiceTest {
         Pending first=GenerationService.current;
         assertEquals(text.trim(),first.text());
         assertEquals(Kitten.Model.NANO,first.model);
+        assertEquals(Speech.Mode.ENGLISH,first.mode);
         assertEquals(0,editor.length());
         assertTrue(add.isEnabled() && mini.isEnabled());
         Intent start=shadowOf(app).getNextStartedService();
         assertEquals(GenerationService.class.getName(),start.getComponent().getClassName());
         service.onStartCommand(start,0,1);
         mini.performClick();
+        RadioButton latin=ReflectionHelpers.getField(reader,"latin");
+        latin.performClick();
         editor.setText("Second");
         add.performClick();
         await(()->GenerationService.queue().size()==2);
         Pending second=GenerationService.queue().get(1);
         assertEquals(Kitten.Model.MINI,second.model);
+        assertEquals(Speech.Mode.LATIN,second.mode);
+        RadioButton english=ReflectionHelpers.getField(reader,"english");
+        english.performClick();
         editor.setText("Draft");
         service.permits.release(2);
         await(()->GenerationService.queue().isEmpty());
         assertEquals("Draft",editor.getText().toString());
         assertEquals(Arrays.asList(text.trim(),"Second"),service.attempts);
         assertEquals(Kitten.Model.MINI.description(),Library.details(second.target).model);
+        assertEquals(Speech.Mode.LATIN,Library.details(second.target).mode);
         assertNull(shadowOf(app).getNextStartedService());
         File audio=Library.audio(first.target);
         Notification ready=shadowOf(notifications).getNotification(audio.getName(),21);
@@ -324,6 +331,35 @@ public class GenerationServiceTest {
         Intent play=shadowOf(app).getNextStartedService();
         assertEquals(PlaybackService.class.getName(),play.getComponent().getClassName());
         assertEquals(audio.getName(),play.getStringExtra("audio"));
+        activity.pause().stop().destroy();
+        player.onDestroy();
+    }
+
+    @Test public void retainLargeDraftAndLanguageOnAppearanceChange() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        PlaybackService player=Robolectric.buildService(PlaybackService.class).create().get();
+        shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,PlaybackService.class),
+                player.onBind(new Intent()));
+        ActivityController<Reader> activity=Robolectric.buildActivity(Reader.class).setup();
+        Reader reader=activity.get();
+        assertFalse(reader.latinSelected());
+        RadioButton latin=ReflectionHelpers.getField(reader,"latin");
+        latin.performClick();
+        EditText editor=ReflectionHelpers.getField(reader,"editor");
+        String text=String.join("",Collections.nCopies(10000,"Liber "));
+        editor.setText(text);
+        editor.setSelection(20,50);
+        ReflectionHelpers.setField(reader,"editorSource","https://example.org");
+        reader.getPreferences(Context.MODE_PRIVATE).edit().putInt("appearance",2).apply();
+        activity.recreate();
+        Reader night=activity.get();
+        assertTrue(night.latinSelected());
+        assertTrue((boolean)ReflectionHelpers.getField(night,"dark"));
+        EditText restored=ReflectionHelpers.getField(night,"editor");
+        assertEquals(text,restored.getText().toString());
+        assertEquals(20,restored.getSelectionStart());
+        assertEquals(50,restored.getSelectionEnd());
+        assertEquals("https://example.org",ReflectionHelpers.getField(night,"editorSource"));
         activity.pause().stop().destroy();
         player.onDestroy();
     }

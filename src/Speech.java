@@ -3,6 +3,14 @@ package app.tinyreader;
 import java.io.*;
 
 interface Speech extends AutoCloseable {
+    // Saved with the queue request because pronunciation changes can shift
+    // phrase boundaries. Pending jobs must resume with their original rules.
+    enum Mode {
+        ENGLISH("English"), LATIN("Classical Latin"), LEGACY_ENGLISH("English");
+        final String label;
+        Mode(String label) { this.label=label; }
+    }
+
     String model();
     String voice();
     int sampleRate();
@@ -31,7 +39,7 @@ class Wav {
                 progress.accept(percent);
             });
             int size = (int)out.length()-44;
-            if (size <= 0) throw new IOException("No English words found");
+            if (size <= 0) throw new IOException("No words found");
             // A private RIFF chunk keeps text and audio together through rename, deletion and expiry.
             // The first three fields are single lines. The transcript can span many lines.
             String origin=source.replace('\n',' ').replace('\r',' ');
@@ -56,7 +64,12 @@ class Wav {
 
     static final class Details {
         final String model,voice,source,transcript;
+        final Speech.Mode mode;
         Details(String model,String voice,String source,String transcript) {
+            this(model,voice,source,transcript,Speech.Mode.ENGLISH);
+        }
+        Details(String model,String voice,String source,String transcript,Speech.Mode mode) {
+            this.mode=mode;
             this.model=model;
             this.voice=voice;
             this.source=source;

@@ -109,6 +109,38 @@ public class PlaybackServiceTest {
         assertTrue(service.getSharedPreferences(PlaybackService.BOOKMARKS,0).getInt(Playback.key(audio),0)>0);
     }
 
+    private static Waveform waveform(android.view.View view) {
+        if(view instanceof Waveform) return (Waveform)view;
+        if(view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++) {
+                Waveform wave=waveform(group.getChildAt(i));
+                if(wave!=null) return wave;
+            }
+        }
+        return null;
+    }
+
+    @Test public void waveformFollowsPlayback() throws Exception {
+        open(new File(service.getFilesDir(),"2-voice.wav"));
+        Application app=RuntimeEnvironment.getApplication();
+        shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(service,PlaybackService.class),
+                service.onBind(new Intent()));
+        ActivityController<Reader> activity=Robolectric.buildActivity(Reader.class).setup();
+        advance(50);
+        android.view.View library=ReflectionHelpers.getField(activity.get(),"library");
+        Waveform playing=waveform(library);
+        assertNotNull(playing);
+        command("pause");
+        assertNull(waveform(library));
+        assertFalse(playing.isAttachedToWindow());
+        command("play");
+        assertNotNull(waveform(library));
+        command("stop");
+        assertNull(waveform(library));
+        activity.pause().stop().destroy();
+    }
+
     @Test public void leaveReaderAndLock() throws Exception {
         Application app=RuntimeEnvironment.getApplication();
         shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(service,PlaybackService.class),

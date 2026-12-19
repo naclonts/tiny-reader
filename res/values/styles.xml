@@ -1,0 +1,24 @@
+<resources>
+    <style name="ReaderTheme" parent="Parchment"/>
+    <style name="Parchment" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#872E37</item>
+        <item name="android:colorBackground">#F7ECD4</item>
+        <item name="android:colorBackgroundFloating">#FFF9EA</item>
+        <item name="android:alertDialogTheme">@style/ParchmentDialog</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="ParchmentDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#872E37</item>
+        <item name="android:colorBackgroundFloating">#FFF9EA</item>
+    </style>
+    <style name="Night" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#F29C89</item>
+        <item name="android:colorBackground">#1D1918</item>
+        <item name="android:colorBackgroundFloating">#2B2421</item>
+        <item name="android:alertDialogTheme">@style/NightDialog</item>
+    </style>
+    <style name="NightDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#F29C89</item>
+        <item name="android:colorBackgroundFloating">#2B2421</item>
+    </style>
+</resources>

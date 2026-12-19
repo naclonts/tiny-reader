@@ -30,6 +30,7 @@ def main():
             (parts / (name + '.bin')).write_bytes(block)
 
     shutil.copyfile(ROOT / 'docs/tiny-reader.png', OUT / 'reader.png')
+    shutil.copyfile(ROOT / 'docs/night.png', OUT / 'night.png')
     for model, sample in [('nano', 'otis'), ('mini', 'mini')]:
         shutil.copyfile(BUILD / (sample + '.wav'), OUT / (model + '.wav'))
 

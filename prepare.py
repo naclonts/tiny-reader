@@ -54,6 +54,33 @@ words = json.loads((cache/"dict.json").read_text())
 with zipfile.ZipFile(cache/lexicon) as z:
     for tier in ("gold", "silver"):
         extra = json.loads(z.read("misaki/data/us_"+tier+".json"))
+        if tier == "gold":
+            # Keep alternate readings under reserved keys. The plain entries
+            # still reproduce the exact phrase boundaries of older recordings.
+            for word, forms in extra.items():
+                if not isinstance(forms, dict) or not re.fullmatch("[a-z]+", word):
+                    continue
+                if "VERB" in forms or "NOUN" in forms:
+                    verb = forms.get("VERB", forms["DEFAULT"])
+                    noun = forms.get("NOUN", forms["DEFAULT"])
+                    if verb != noun:
+                        words["@verb:"+word] = verb
+                        words["@noun:"+word] = noun
+                if "VBD" in forms:
+                    words["@past:"+word] = forms["VBD"]
+                    words["@base:"+word] = forms["DEFAULT"]
+            for word in ("learned", "bass", "minute"):
+                words["@adj:"+word] = extra[word]["ADJ"]
+            words["@verb:close"] = extra["close"]["VERB"]
+            words["@verb:lead"] = extra["lead"]
+            # Misaki's weak forms depend on the following sound.
+            words["@end:to"] = extra["to"]
+            words["@weak:to"] = "tə"
+            words["@vowel:to"] = "tʊ"
+            words["@vowels"] = "AIOQWYaeiouɑɐɒæɔəɚɛɜɨɪɯøœʊʌᵊᵻ"
+            for key, phones in words.items():
+                if key.startswith("@") and (not phones or any(p not in vocab for p in phones)):
+                    sys.exit("Invalid pronunciation for " + key)
         for word, phones in extra.items():
             key = word.lower()
             if (key not in words and re.fullmatch("[a-z]+(?:'[a-z]+)*", key)

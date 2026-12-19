@@ -29,6 +29,11 @@ public class LibraryTest {
         File audio=Library.publish(dir,null,encoded(dir),55,details);
         File entry=only(dir);
         long date=entry.lastModified();
+        // Before v0.18 the file ended immediately after the transcript.
+        try(RandomAccessFile out=new RandomAccessFile(entry,"rw")) {
+            out.setLength(out.length()-1);
+        }
+        check(entry.setLastModified(date));
         check(audio.equals(Library.audio(entry)) && entry.exists() && audio.exists());
         check(audio.setLastModified(old+600000));
         check(only(dir).equals(entry) && audio.exists());
@@ -37,7 +42,10 @@ public class LibraryTest {
         Wav.Details saved=Library.details(entry);
         check(saved.transcript.equals(text) && saved.source.equals(details.source));
         check(saved.model.equals("Model") && saved.voice.equals("Voice"));
-        check(Library.publish(dir,entry,encoded(dir),57,details).equals(audio));
+        check(saved.mode==Speech.Mode.ENGLISH);
+        Wav.Details latin=new Wav.Details("Model","Voice","PDF · Latin","Vēnī, vīdī, vīcī.",Speech.Mode.LATIN);
+        check(Library.publish(dir,entry,encoded(dir),57,latin).equals(audio));
+        check(Library.details(entry).mode==Speech.Mode.LATIN);
         check(only(dir).equals(entry) && audio.exists() && !Library.expired(audio));
         check(Library.seconds(entry)==57 && entry.lastModified()==date);
         check(Library.delete(entry) && !audio.exists() && !entry.exists());

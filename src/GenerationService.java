@@ -242,7 +242,7 @@ public class GenerationService extends Service {
     }
 
     long synthesize(Pending job,String text) throws Exception {
-        try(Speech engine=new Kitten(getAssets()::open,job.model,mapWeights(job.model))) {
+        try(Speech engine=new Kitten(getAssets()::open,job.model,mapWeights(job.model),job.mode)) {
             return Aac.generate(engine,job,text,()->job.cancelled || job.paused || destroyed,p->progress(job,p));
         }
     }
@@ -257,7 +257,7 @@ public class GenerationService extends Service {
             if(job.cancelled || job.paused || destroyed || Thread.currentThread().isInterrupted()) throw new CancellationException();
             job.stage=Failure.Stage.PUBLISH;
             File audio=Library.publishTo(job.target,job.regenerate,job.output,seconds,
-                    new Wav.Details(job.model.description(),"Otis",job.source,text));
+                    new Wav.Details(job.model.description(),"Otis",job.source,text,job.mode));
             try { job.discard(); } catch(IOException ignored) { }
             main.post(()->finish(job,audio,null));
         } catch(Exception | OutOfMemoryError e) {

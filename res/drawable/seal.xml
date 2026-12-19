@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+        android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A gilt border around an open manuscript. -->
+    <path android:strokeColor="#DCA354" android:strokeWidth="1.4"
+          android:pathData="M54,20a34,34 0,1 1,0 68a34,34 0,1 1,0 -68"/>
+    <path android:fillColor="#FFCC72"
+          android:pathData="M29,48L32,48L32,66Q44,65 54,72Q64,65 76,66L76,48L79,48L79,70Q66,69 54,76Q42,69 29,70Z"/>
+    <path android:fillColor="#FFF3CE"
+          android:pathData="M35,43Q46,44 52.5,51L52.5,68Q45,63 35,63Z M73,43Q62,44 55.5,51L55.5,68Q63,63 73,63Z"/>
+    <!-- Five sound bars under a north star. -->
+    <path android:strokeColor="#FFCC72" android:strokeWidth="3.4" android:strokeLineCap="round"
+          android:pathData="M42,36V39 M48,33V42 M54,36V45 M60,33V42 M66,36V39"/>
+    <path android:fillColor="#FFF3CE" android:pathData="M54,23L55.5,26.5L59,28L55.5,29.5L54,33L52.5,29.5L49,28L52.5,26.5Z"/>
+    <path android:fillColor="#FFCC72" android:pathData="M54,78L57,81L54,84L51,81Z"/>
+</vector>

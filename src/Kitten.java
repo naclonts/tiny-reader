@@ -25,6 +25,7 @@ final class Kitten implements Speech {
     }
 
     private final Model model;
+    private final Mode mode;
     interface Assets { InputStream open(String name) throws IOException; }
     private final Pronunciation pronunciation;
     private final FloatBuffer styles;
@@ -32,9 +33,17 @@ final class Kitten implements Speech {
     private final OrtSession session;
 
     Kitten(Assets assets,Model model,ByteBuffer weights) throws Exception {
+        this(assets,model,weights,Mode.ENGLISH);
+    }
+
+    Kitten(Assets assets,Model model,ByteBuffer weights,Mode mode) throws Exception {
         this.model=model;
-        byte[] rules=read(assets,"lts.bin");
-        pronunciation=new Pronunciation(assets.open("words.bin"),rules);
+        this.mode=mode;
+        if(mode==Mode.LATIN) pronunciation=null;
+        else {
+            byte[] rules=read(assets,"lts.bin");
+            pronunciation=new Pronunciation(assets.open("words.bin"),rules);
+        }
         styles = ByteBuffer.wrap(read(assets,model.styles)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
             options.setIntraOpNumThreads(2);
@@ -63,18 +72,23 @@ final class Kitten implements Speech {
     }
 
     public void speakFrom(String text,int completed,Sink sink) throws Exception {
-        String normalized=Pronunciation.normalize(text);
-        Matcher match=Pronunciation.tokens(normalized);
+        boolean latin=mode==Mode.LATIN;
+        String normalized=latin ? Latin.normalize(text) : Pronunciation.normalize(text);
+        Matcher match=latin ? Latin.tokens(normalized) : Pronunciation.tokens(normalized);
+        Pronunciation.Context context=mode==Mode.ENGLISH ? pronunciation.context(normalized) : null;
         List<Long> ids = new ArrayList<>();
         int phrase=0;
         while (match.find()) {
             String word = match.group();
+            Pronunciation.Result result=context==null ? null : context.lookup(match);
             int punctuation = ";:,.!?".indexOf(word);
             if (punctuation >= 0) {
                 if (ids.isEmpty()) continue;
                 ids.add((long)punctuation+1);
             } else {
-                byte[] phones=pronunciation.lookup(word).phones;
+                byte[] phones=latin ? Latin.lookup(word)
+                        : (context==null ? pronunciation.lookup(word) : result).phones;
+                if(phones.length==0) continue;
                 if (!ids.isEmpty()) ids.add(16L);
                 for (byte p : phones) ids.add((long)(p & 255));
             }

@@ -2,8 +2,11 @@ package app.tinyreader;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.*;
 import android.text.*;
 import android.text.method.LinkMovementMethod;
@@ -15,7 +18,9 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class Reader extends Activity {
-    private static final int INK=0xff163e35, PALE=0xffe1ebdf, MUTED=0xff50645e, PAPER=0xfff6f6ef;
+    private int INK,PALE,MUTED,PAPER,CARD,ACCENT,GOLD;
+    private boolean dark;
+    private ImageButton appearance;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private LinearLayout library;
     private final Set<File> saving=new HashSet<>();
@@ -23,9 +28,10 @@ public class Reader extends Activity {
     private String editorSource=Wav.PASTED;
     private TextView status;
     private Button read, link, pdf, clear;
-    private RadioButton nano,mini;
+    private RadioButton nano,mini,english,latin;
     private SharedPreferences bookmarks;
     private PlaybackService service;
+    private File revealPlayer;
     private boolean bound;
     private final PlaybackService.Listener playbackListener=message->{
         if(message!=null) status.setText(message);
@@ -52,12 +58,65 @@ public class Reader extends Activity {
     };
     private final Handler timer=new Handler(Looper.getMainLooper());
 
+    private boolean wantsDark() {
+        int mode=getPreferences(MODE_PRIVATE).getInt("appearance",0);
+        int night=getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode==2 || (mode==0 && night==Configuration.UI_MODE_NIGHT_YES);
+    }
+
+    private void applyAppearance() {
+        dark=wantsDark();
+        // This project builds without a generated R class.
+        int theme=getResources().getIdentifier(dark?"Night":"Parchment","style",getPackageName());
+        if(theme!=0) setTheme(theme);
+        else setTheme(dark?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
+        PAPER=dark?0xff1d1918:0xfff7ecd4;
+        CARD=dark?0xff2b2421:0xfffff9ea;
+        PALE=dark?0xff463932:0xffeddbb9;
+        INK=dark?0xffffefd3:0xff39261f;
+        MUTED=dark?0xffd2bfa7:0xff695241;
+        ACCENT=dark?0xfff29c89:0xff872e37;
+        GOLD=dark?0xff96754d:0xffc49b5b;
+    }
+
+    private void chooseAppearance() {
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        new AlertDialog.Builder(this).setTitle("Appearance")
+                .setSingleChoiceItems(new String[]{"Use device setting","Parchment","Night"},
+                        prefs.getInt("appearance",0),(dialog,choice)->{
+                    dialog.dismiss();
+                    prefs.edit().putInt("appearance",choice).apply();
+                    if(wantsDark()!=dark) recreate();
+                }).setNegativeButton("Cancel",null).show();
+    }
+
+    // Keep long transcripts out of the saved-state Bundle and its Binder size limit.
+    private static final class Draft {
+        final String text,source;
+        final int start,end;
+        Draft(EditText editor,String source) {
+            this.text=editor.getText().toString();
+            this.source=source;
+            start=editor.getSelectionStart();
+            end=editor.getSelectionEnd();
+        }
+    }
+    @Override public Object onRetainNonConfigurationInstance() {
+        return new Draft(editor,editorSource);
+    }
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        // Defer recreation during an import or save until setBusy(false).
+        if(editor.isEnabled() && wantsDark()!=dark) recreate();
+    }
+
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
-    private void box(View view,int color,int radius) {
+    private GradientDrawable box(int color) {
         GradientDrawable shape=new GradientDrawable();
         shape.setColor(color);
-        shape.setCornerRadius(dp(radius));
-        view.setBackground(shape);
+        shape.setCornerRadius(dp(9));
+        if(color==CARD) shape.setStroke(Math.max(1,dp(1)),GOLD);
+        return shape;
     }
     private LinearLayout group(boolean horizontal) {
         LinearLayout layout=new LinearLayout(this);
@@ -77,14 +136,15 @@ public class Reader extends Activity {
         Button b=new Button(this);
         b.setText(title);
         b.setAllCaps(false);
-        b.setTextColor(primary?Color.WHITE:INK);
+        b.setTextColor(primary?PAPER:INK);
         b.setTextSize(primary?17:14);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(dp(12),0,dp(12),0);
+        b.setPadding(dp(10),0,dp(10),0);
         b.setMinHeight(dp(48));
         b.setStateListAnimator(null);
-        box(b,primary?INK:PALE,16);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(primary?0x33ffffff:0x33872e37),
+                box(primary?ACCENT:PALE),null));
         b.setOnClickListener(onClick);
         return b;
     }
@@ -95,14 +155,14 @@ public class Reader extends Activity {
     }
     private void gap(LinearLayout parent,int height) { parent.addView(new Space(this),-1,dp(height)); }
 
-    private RadioButton modelOption(String name) {
+    private RadioButton option(String name) {
         RadioButton option=new RadioButton(this);
         option.setId(View.generateViewId());
         option.setText(name);
         option.setTextSize(15);
         option.setTextColor(INK);
         option.setMinHeight(dp(48));
-        option.setButtonTintList(android.content.res.ColorStateList.valueOf(INK));
+        option.setButtonTintList(ColorStateList.valueOf(ACCENT));
         option.setLayoutParams(new RadioGroup.LayoutParams(0,-2,1));
         return option;
     }
@@ -110,10 +170,9 @@ public class Reader extends Activity {
     private RadioGroup modelPicker() {
         RadioGroup options=new RadioGroup(this);
         options.setOrientation(LinearLayout.HORIZONTAL);
-        box(options,PALE,16);
         options.setPadding(dp(6),0,dp(6),0);
-        nano=modelOption("Nano · 17M");
-        mini=modelOption("Mini · 82M");
+        nano=option("Nano · 17M");
+        mini=option("Mini · 82M");
         options.addView(nano);
         options.addView(mini);
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
@@ -126,25 +185,83 @@ public class Reader extends Activity {
         return options;
     }
 
+    private RadioGroup languagePicker() {
+        RadioGroup options=new RadioGroup(this);
+        options.setOrientation(LinearLayout.HORIZONTAL);
+        options.setPadding(dp(6),0,dp(6),0);
+        english=option("English");
+        latin=option("Classical Latin");
+        options.addView(english);
+        options.addView(latin);
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        options.check((prefs.getBoolean("latin",false)?latin:english).getId());
+        options.setOnCheckedChangeListener((group,id)->prefs.edit().putBoolean("latin",id==latin.getId()).apply());
+        return options;
+    }
+
+    boolean latinSelected() { return latin.isChecked(); }
+
+    private void masthead(LinearLayout body) {
+        LinearLayout row=group(true);
+        ImageView seal=new ImageView(this);
+        seal.setImageResource(getApplicationInfo().icon);
+        row.addView(seal,dp(52),dp(52));
+        LinearLayout names=group(false);
+        names.setPadding(dp(10),0,0,0);
+        TextView title=label("Tiny Reader",getResources().getConfiguration().screenWidthDp<360?25:30,ACCENT);
+        title.setPadding(0,0,0,0);
+        title.setTypeface(Typeface.SERIF,Typeface.BOLD);
+        names.addView(title);
+        TextView voice=label("Otis    ·    Kitten TTS 2",13,MUTED);
+        voice.setPadding(0,0,0,0);
+        names.addView(voice);
+        flex(row,names);
+        appearance=new ImageButton(this);
+        appearance.setImageResource(getResources().getIdentifier("appearance","drawable",getPackageName()));
+        appearance.setColorFilter(ACCENT);
+        appearance.setBackground(new RippleDrawable(ColorStateList.valueOf(PALE),null,box(INK)));
+        appearance.setContentDescription("Appearance");
+        appearance.setTooltipText("Appearance");
+        appearance.setOnClickListener(v->chooseAppearance());
+        row.addView(appearance,dp(48),dp(48));
+        body.addView(row);
+        LinearLayout rule=group(true);
+        for(int i=0;i<3;i++) {
+            View piece=new View(this);
+            piece.setBackgroundColor(i==1?ACCENT:GOLD);
+            if(i==1) {
+                piece.setRotation(45);
+                LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(dp(6),dp(6));
+                params.setMargins(dp(10),0,dp(10),0);
+                rule.addView(piece,params);
+            } else rule.addView(piece,new LinearLayout.LayoutParams(0,dp(1),1));
+        }
+        body.addView(rule,-1,dp(28));
+    }
+
     public void onCreate(Bundle state) {
+        applyAppearance();
         super.onCreate(state);
         bookmarks=getSharedPreferences(PlaybackService.BOOKMARKS,MODE_PRIVATE);
         getWindow().setStatusBarColor(PAPER);
         getWindow().setNavigationBarColor(PAPER);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         scroll=new ScrollView(this);
         scroll.setBackgroundColor(PAPER);
         scroll.setFillViewport(true);
         LinearLayout body=group(false);
-        body.setPadding(dp(20),dp(24),dp(20),dp(32));
+        body.setPadding(dp(16),dp(18),dp(16),dp(32));
         scroll.addView(body);
-        TextView title=label("Tiny Reader",36,INK);
-        title.setTypeface(Typeface.SERIF,Typeface.BOLD);
-        body.addView(title);
-        body.addView(label("Otis    /    English    ·    Kitten TTS 2",14,MUTED));
-        gap(body,8);
-        body.addView(modelPicker());
-        gap(body,18);
+        masthead(body);
+        LinearLayout options=group(false);
+        options.setBackground(box(CARD));
+        options.addView(modelPicker());
+        View divider=new View(this);
+        divider.setBackgroundColor(PALE);
+        options.addView(divider,-1,dp(1));
+        options.addView(languagePicker());
+        body.addView(options);
+        gap(body,12);
         LinearLayout actions=group(true);
         link=button("Fetch link",false,v->askLink());
         pdf=button("Open PDF",false,v->startActivityForResult(
@@ -156,6 +273,12 @@ public class Reader extends Activity {
         body.addView(actions);
         gap(body,12);
         editor=new EditText(this);
+        Draft draft=(Draft)getLastNonConfigurationInstance();
+        if(draft!=null) {
+            editor.setText(draft.text);
+            editorSource=draft.source;
+            if(draft.start>=0 && draft.end>=0) editor.setSelection(draft.start,draft.end);
+        }
         editor.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int start,int count,int after) {
                 // Edits keep the original source. Clearing or replacing everything starts fresh.
@@ -168,6 +291,8 @@ public class Reader extends Activity {
         editor.setTextColor(INK);
         editor.setHintTextColor(MUTED);
         editor.setTextSize(17);
+        editor.setTypeface(Typeface.SERIF);
+        editor.setLineSpacing(dp(3),1f);
         editor.setGravity(Gravity.TOP);
         editor.setPadding(dp(16),dp(14),dp(16),dp(14));
         editor.setVerticalScrollBarEnabled(true);
@@ -176,12 +301,14 @@ public class Reader extends Activity {
                 v.getParent().requestDisallowInterceptTouchEvent(e.getAction()!=MotionEvent.ACTION_UP);
             return false;
         });
-        box(editor,Color.WHITE,18);
-        body.addView(editor,-1,dp(182));
+        editor.setBackground(box(CARD));
+        body.addView(editor,-1,dp(168));
         gap(body,12);
         read=button("Add to queue",true,v->generate());
-        body.addView(read,-1,dp(54));
+        read.setMinHeight(dp(54));
+        body.addView(read,-1,-2);
         status=label("Speech stays on this device.",14,MUTED);
+        status.setGravity(Gravity.CENTER);
         body.addView(status);
         ready=group(false);
         ready.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -189,7 +316,7 @@ public class Reader extends Activity {
         queue=group(false);
         body.addView(queue);
         gap(body,18);
-        TextView heading=label("Recordings",24,INK);
+        TextView heading=label("Recordings",24,ACCENT);
         heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
         body.addView(heading);
         library=group(false);
@@ -207,7 +334,7 @@ public class Reader extends Activity {
         }
         setContentView(scroll);
         Expiry.schedule(this);
-        openNotification(getIntent());
+        if(draft==null) openNotification(getIntent());
     }
 
     private void askLink() {
@@ -233,11 +360,12 @@ public class Reader extends Activity {
     }
 
     private void setBusy(boolean value,String message) {
-        for(View v:new View[]{editor,link,pdf,clear,read,nano,mini}) {
+        for(View v:new View[]{editor,link,pdf,clear,read,nano,mini,english,latin,appearance}) {
             v.setEnabled(!value);
             v.setAlpha(value?0.65f:1f);
         }
         status.setText(message);
+        if(!value && !isDestroyed() && wantsDark()!=dark) recreate();
     }
 
     private void importText(Callable<Imports> source) {
@@ -265,7 +393,8 @@ public class Reader extends Activity {
         if(text.matches("https?://\\S+")) { askLink(); return; }
         String source=editorSource;
         Kitten.Model model=mini.isChecked()?Kitten.Model.MINI:Kitten.Model.NANO;
-        enqueue(null,()->Pending.create(getFilesDir(),null,text,source,model));
+        Speech.Mode mode=latinSelected() ? Speech.Mode.LATIN : Speech.Mode.ENGLISH;
+        enqueue(null,()->Pending.create(getFilesDir(),null,text,source,model,mode));
     }
 
     private boolean inQueue(File entry) {
@@ -280,7 +409,7 @@ public class Reader extends Activity {
             Wav.Details details=Library.details(entry);
             if(details.transcript==null) throw new IOException("No transcript");
             return Pending.create(getFilesDir(),entry,details.transcript,details.source,
-                    Kitten.Model.forRecording(details.model));
+                    Kitten.Model.forRecording(details.model),details.mode);
         });
     }
 
@@ -323,7 +452,7 @@ public class Reader extends Activity {
         String state=job.cancelled?"Cancelling…":job.paused?"Pausing…":
                 restore>=0?"Rebuilding saved audio · "+restore+"%":
                 GenerationService.percent==0?"Preparing…":"Recording · "+GenerationService.percent+"%";
-        progress.setText(job.model.label+" · "+state);
+        progress.setText(job.model.label+" · "+job.mode.label+" · "+state);
         progressBar.setProgress(restore>=0 ? restore : GenerationService.percent);
     }
 
@@ -364,7 +493,7 @@ public class Reader extends Activity {
         if(!jobs.isEmpty()) {
             gap(queue,10);
             LinearLayout header=group(true);
-            TextView heading=label("Queue · "+jobs.size(),22,INK);
+            TextView heading=label("Queue · "+jobs.size(),22,ACCENT);
             heading.setTypeface(Typeface.SERIF,Typeface.BOLD);
             flex(header,heading);
             boolean anyRunning=false;
@@ -424,7 +553,7 @@ public class Reader extends Activity {
         list.addView(slot);
         LinearLayout card=group(false);
         slot.addView(card);
-        box(card,Color.WHITE,16);
+        card.setBackground(box(CARD));
         card.setPadding(dp(14),dp(8),dp(14),dp(12));
         String title=Library.title(job.target);
         LinearLayout row=group(true);
@@ -435,7 +564,7 @@ public class Reader extends Activity {
         info.addView(name);
         String state=job.failed()?"Needs retry":job.paused?"Paused":"Waiting";
         if(job.progress>0) state+=" · "+job.progress+"%";
-        TextView detail=label(job.model.label+" · "+state,14,MUTED);
+        TextView detail=label(job.model.label+" · "+job.mode.label+" · "+state,14,MUTED);
         info.addView(detail);
         flex(row,info);
         if(count>1) row.addView(grip(list,slot,job,index,count),dp(48),dp(48));
@@ -443,8 +572,8 @@ public class Reader extends Activity {
         if(active) {
             progress=detail;
             progressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-            progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(INK));
-            progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(PALE));
+            progressBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+            progressBar.setProgressBackgroundTintList(ColorStateList.valueOf(PALE));
             card.addView(progressBar,-1,dp(8));
             updateProgress();
         }
@@ -503,7 +632,7 @@ public class Reader extends Activity {
         File file=audio;
         gap(ready,8);
         LinearLayout row=group(true);
-        box(row,PALE,16);
+        row.setBackground(box(PALE));
         row.setPadding(dp(14),dp(8),dp(10),dp(8));
         flex(row,label("Ready · "+Library.title(file),16,INK));
         row.addView(button("Play",true,v->play(file)));
@@ -513,13 +642,16 @@ public class Reader extends Activity {
     private Playback playback() { return service==null ? null : service.current(); }
 
     private void play(File file) {
+        revealPlayer=file;
         if(service!=null && file.equals(service.audio())) {
+            if(service.isPlaying()) revealPlayer=null;
             service.setPlaying(!service.isPlaying());
             return;
         }
         try {
             PlaybackService.open(this,file);
         } catch(RuntimeException e) {
+            revealPlayer=null;
             status.setText("Couldn’t start playback. Try again.");
         }
     }
@@ -531,7 +663,7 @@ public class Reader extends Activity {
             LinearLayout content=group(false);
             content.setPadding(dp(24),dp(8),dp(24),dp(16));
             content.addView(label(details.model,16,INK));
-            content.addView(label("Voice · "+details.voice,16,MUTED));
+            content.addView(label("Voice · "+details.voice+" · "+details.mode.label,16,MUTED));
             if(audio.exists()) {
                 String format=Library.legacy(file) ? "WAV" : "AAC · M4A";
                 content.addView(label("File size · "+android.text.format.Formatter.formatFileSize(this,audio.length())+
@@ -546,7 +678,7 @@ public class Reader extends Activity {
                 SpannableString url=new SpannableString(details.source);
                 url.setSpan(new URLSpan(details.source),0,url.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 source.setText(url);
-                source.setLinkTextColor(INK);
+                source.setLinkTextColor(ACCENT);
                 source.setMovementMethod(LinkMovementMethod.getInstance());
             } else source.setTextIsSelectable(true);
             content.addView(source);
@@ -557,6 +689,7 @@ public class Reader extends Activity {
             String text=details.transcript;
             if(text==null) text="This recording was made before Tiny Reader saved transcripts.";
             TextView transcript=label(text,16,INK);
+            transcript.setTypeface(Typeface.SERIF);
             transcript.setTextIsSelectable(true);
             transcript.setLineSpacing(dp(3),1f);
             content.addView(transcript);
@@ -575,12 +708,14 @@ public class Reader extends Activity {
 
     private void addTransport(LinearLayout card) {
         Playback active=playback();
+        if(service.isPlaying())
+            card.addView(new Waveform(this,service.audio(),active,ACCENT,MUTED),-1,dp(48));
         SeekBar bar=new SeekBar(this);
         bar.setMax(active.duration);
         bar.setContentDescription("Recording position");
         bar.setMinimumHeight(dp(48));
-        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(INK));
-        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(INK));
+        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        bar.setThumbTintList(ColorStateList.valueOf(ACCENT));
         card.addView(bar);
         LinearLayout row=group(true);
         TextView elapsed=label("",14,INK);
@@ -641,14 +776,14 @@ public class Reader extends Activity {
             if(available) stale.remove(key);
             gap(library,10);
             LinearLayout card=group(false);
-            box(card,Color.WHITE,16);
+            card.setBackground(box(CARD));
             card.setPadding(dp(14),dp(8),dp(14),dp(12));
             card.addView(label(Library.title(entry),17,INK));
             card.setOnClickListener(v->showDetails(entry));
             long seconds=Library.seconds(entry);
             LinearLayout info=group(true);
             flex(info,label(String.format(Locale.US,"%tb %<te   ·   %d:%02d",new Date(entry.lastModified()),seconds/60,seconds%60),13,MUTED));
-            info.addView(label("Details  ›",14,INK));
+            info.addView(label("Details  ›",14,ACCENT));
             card.addView(info);
             if(f.equals(playing)) addTransport(card);
             LinearLayout controls=group(true);
@@ -676,6 +811,16 @@ public class Reader extends Activity {
                     }).show()));
             card.addView(controls);
             library.addView(card);
+            // The ready banner may be far above this recording in a long queue.
+            if(f.equals(revealPlayer) && f.equals(playing) && service.isPlaying()) {
+                revealPlayer=null;
+                card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                    public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob) {
+                        v.removeOnLayoutChangeListener(this);
+                        v.requestRectangleOnScreen(new Rect(0,0,r-l,b-t));
+                    }
+                });
+            }
         }
         if(!stale.isEmpty()) {
             SharedPreferences.Editor edit=bookmarks.edit();
