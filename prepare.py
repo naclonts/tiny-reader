@@ -29,7 +29,17 @@ for line in Path("checksums").read_text().splitlines():
         continue
     path = cache / name
     if not path.exists():
-        subprocess.run(["curl","-fSL","--retry","3",urls.get(name,hf+name),"-o",path],check=True)
+        url = urls.get(name, hf + name)
+        sources = [url]
+        if url.startswith(maven):
+            # Hosted runners can share a rate-limited Maven Central address.
+            sources.append("https://maven-central.storage-download.googleapis.com/maven2/" + url[len(maven):])
+        for source in sources:
+            result = subprocess.run(["curl", "-fSL", "--retry", "3", "--remove-on-error",
+                                     source, "-o", path])
+            if result.returncode == 0:
+                break
+        result.check_returncode()
     if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         path.unlink()
         sys.exit("Checksum failed for " + name)
