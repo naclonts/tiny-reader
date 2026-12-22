@@ -54,3 +54,24 @@ class ReleaseTests(unittest.TestCase):
                 run.side_effect = [bad]
                 with self.assertRaises(SystemExit):
                     check.inspect_apk(apk, "0.21", 21)
+
+    def test_numeric_names(self):
+        for name in ["0.19", "0.020.0", "0.9"]:
+            with self.assertRaises(SystemExit):
+                check.upgrade(name, 99, dict(version="0.20", code=20))
+        check.upgrade("0.100", 99, dict(version="0.99", code=98))
+
+    @patch("check.fetch")
+    def test_history(self, fetch):
+        old = dict(version="0.20", code=20)
+        newer = dict(version="0.23", code=27)
+        tags = [dict(tag_name="v" + item["version"], draft=False) for item in [old, newer]]
+        for name, code in [("0.21", 22), ("0.22", 21), ("0.22", 28), ("0.24", 27)]:
+            fetch.side_effect = [tags, old, newer]
+            with self.assertRaises(SystemExit):
+                check.history(name, code, old)
+        fetch.side_effect = [tags, old, newer]
+        check.history("0.24", 28, old)
+        fetch.side_effect = [[], old]
+        with self.assertRaises(SystemExit):
+            check.history("0.24", 28, old)

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run after ./build.sh --test --unsigned. No network, secrets or publish step.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 cd "$(dirname "$0")/.."
 umask 077
 work=$(mktemp -d)

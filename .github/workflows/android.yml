@@ -95,6 +95,8 @@ jobs:
           TINY_READER_PASSWORD: ${{ secrets.TINY_READER_PASSWORD }}
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
         run: release/sign.sh
+      - name: Record exact device-test candidate
+        run: sha256sum build/release/TinyReader.apk >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: TinyReader
@@ -104,6 +106,7 @@ jobs:
           retention-days: 7
 
   publish:
+    environment: android-promotion
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: sign
     runs-on: ubuntu-latest
@@ -121,5 +124,6 @@ jobs:
       - name: Publish the tagged release
         env:
           GH_TOKEN: ${{ github.token }}
+          APPROVED_APK_SHA256: ${{ secrets.APPROVED_APK_SHA256 }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: release/publish.sh

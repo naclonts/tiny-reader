@@ -24,26 +24,34 @@ Only the original v0.20 private key can update those installations. Keep
    manager. Test restoration from each copy now and periodically. Remove
    temporary plaintext copies by disposing of the encrypted workspace.
    Never paste keys, passwords or base64 into logs, tickets or chat.
-4. Before enabling automation, protect main with required review, restrict
+4. **Before adding signing credentials**, remove repository-level and inherited
+   organization-level TINY_READER_KEYSTORE, TINY_READER_PASSWORD and
+   APPROVED_APK_SHA256 secrets. Otherwise GitHub can fall back to those
+   values. A selected ref can change its own workflow before any in-repo
+   trust check executes. Protect main with required review, restrict
    creation of v* tags to maintainers, block tag updates/deletion and enable
    immutable releases. Create the GitHub environment `android-signing` with
-   deployment rules for branch main and tags v* only. Require an independent
-   reviewer where available. Review the exact commit and workflow before
+   deployment rules for branch main and tags v* only. Require trusted reviewers and disable bypass.
+   Create a separate android-promotion environment for v* tags only with
+   required owner review. Keep signing keys out of it. Do not enable automated
+   releases if these protections cannot be configured. Review the exact commit and workflow before
    each approval (preflight and sign). Older tags retain their old workflows.
 5. Authenticate the owner with GitHub CLI. Only when ready to overwrite
    both environment secrets, run `release/configure.sh /private/path --apply`.
    This writes TINY_READER_KEYSTORE (base64 PKCS12) and TINY_READER_PASSWORD
    via stdin. Writes are separate. If interrupted, reapply both before use.
    Check names with `gh secret list --env android-signing -R naclonts/tiny-reader`.
-   Remove any same-named repository or inherited organization secrets to
-   prevent fallback outside the protected environment. Never rely on Actions
-   for backup.
+   Never rely on Actions for backup.
 
 ## Prepare a release
 
 - Leave failed v0.21 untouched. Use a new version such as 0.22 with code 22.
   Increase versionName and versionCode in AndroidManifest.xml beyond all
   distributed builds, including private previews. Never reuse a tag or code.
+  Preflight checks both numeric coordinates against v0.21, Latest and every
+  public release including prereleases. It blocks missing update.json files.
+  Deleted releases and private previews require an owner-maintained record.
+  The current 0.21 manifest intentionally cannot pass production preflight.
 - On Linux with ANDROID_HOME, platform 35 and Build Tools 35.0.0, run
   `python3 -m unittest discover -s release`, `./build.sh --test --unsigned`
   and `release/rehearse.sh`. Rehearsal rejects a disposable key against the
@@ -62,10 +70,20 @@ Only the original v0.20 private key can update those installations. Keep
   `adb install -r build/release/TinyReader.apk`, reopen and verify playback,
   transcripts and queue. Stop on any conflict. Never uninstall or clear data.
 - Only after those checks, push a fresh matching vX.Y tag on that reviewed
-  main commit. A tag push can publish. The serialized workflow validates
-  the tag, latest code, signer and both uploaded draft digests before making
-  the release public. Verify the latest download links and **Check for updates**
-  from a second v0.20 test installation.
+  main commit. The tag run builds again. Manual run approval does not carry
+  over. Leave the android-promotion job waiting for review.
+- Download the **tag run's** TinyReader artifact. Compare the unzipped APK's
+  sha256sum to the sign job summary, verify both files with the command above,
+  and repeat the v0.20 device test on a fresh test installation with that
+  exact APK. Reject approval on any mismatch or lost data.
+- After the device test passes, put only that APK's lowercase SHA-256 into
+  the android-promotion environment secret APPROVED_APK_SHA256, then approve
+  the waiting deployment. Environment secrets load when the job starts.
+  The job compares the downloaded bytes to this value before draft creation,
+  checks both uploaded digests, publishes and compares Latest downloads and
+  the updater's tag-specific APK byte for byte. Clear the approval value
+  afterwards. A rebuild with a different digest needs another device test.
+  Verify **Check for updates** from a second v0.20 test installation.
 
 ## Interrupted releases
 

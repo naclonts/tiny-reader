@@ -20,4 +20,4 @@ jobs:
       - run: python3 -m unittest discover -s release
       - name: Build and test without access to the signing key
         run: ./build.sh --test --unsigned
-      - run: release/rehearse.sh
+      - run: release/rehearse.sh && release/rehearse.sh

@@ -28,9 +28,50 @@ def candidate(tag):
     return version, code
 
 
+def numeric(version):
+    require(re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6})?", version),
+            "Invalid release version")
+    parts = tuple(map(int, version.split(".")))
+    return parts + (0,) * (3 - len(parts))
+
+
 def upgrade(version, code, previous):
     require(type(previous["code"]) is int and 20 <= previous["code"] < code
-            and previous["version"] != version, "Bump versionCode and versionName")
+            and numeric(previous["version"]) < numeric(version),
+            "Increase both versionCode and numeric versionName")
+
+
+def fetch(url):
+    return json.loads(subprocess.check_output([
+        "curl", "-fsSL", "--retry", "3", "--max-time", "60", url]))
+
+
+def history(version, code, latest):
+    # v0.21 already has a tag. Never recycle either coordinate.
+    upgrade(version, code, dict(version="0.21", code=21))
+    upgrade(version, code, latest)
+    page = 1
+    seen = set()
+    while True:
+        releases = fetch("https://api.github.com/repos/naclonts/tiny-reader/"
+                         f"releases?per_page=100&page={page}")
+        require(isinstance(releases, list), "Cannot read public releases")
+        for release in releases:
+            if release["draft"]:
+                continue
+            tag = release["tag_name"]
+            require(tag.startswith("v"), "Unexpected public tag")
+            numeric(tag[1:])
+            data = fetch("https://github.com/naclonts/tiny-reader/releases/"
+                         f"download/{tag}/update.json")
+            require(tag == "v" + data["version"], "Published tag/metadata mismatch")
+            upgrade(version, code, data)
+            seen.add((tag, data["code"]))
+        if len(releases) < 100:
+            break
+        page += 1
+    require(("v0.20", 20) in seen and ("v" + latest["version"], latest["code"]) in seen,
+            "Missing baseline or inconsistent Latest release")
 
 
 def inspect_apk(apk, version, code):
@@ -65,7 +106,7 @@ if __name__ == "__main__":
     mode, tag, *args = sys.argv[1:]
     version, code = candidate(tag)
     if mode == "preflight":
-        upgrade(version, code, json.load(sys.stdin))
+        history(version, code, json.load(sys.stdin))
     else:
         directory = Path(args[0])
         data = inspect_apk(directory / "TinyReader.apk", version, code)
