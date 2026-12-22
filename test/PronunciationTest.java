@@ -41,6 +41,8 @@ public class PronunciationTest {
     }
 
     static void contextualReadings(Pronunciation reader) {
+        int[] and={72,56,46}; // ænd, without a stress marker
+        context(reader,"And then? Bread and butter, tea and eggs. AND!","and",and,and,and,and);
         int[] verb={54,156,102,64}, adjective={54,156,25,64};
         context(reader,"I live near a live music venue. We watch it live.","live",verb,adjective,adjective);
         context(reader,"Long live the king! Live music for those who live here.","live",verb,adjective,verb);

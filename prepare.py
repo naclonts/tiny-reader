@@ -51,6 +51,8 @@ for model, weights, voices, output in models:
     assert len(voice)==128+510*256*4
     (assets/output).write_bytes(voice[128:])
 words = json.loads((cache/"dict.json").read_text())
+# Keep the vowel in "hand" without forcing stress. Kitten supplies ʌnd.
+words["and"] = "ænd"
 with zipfile.ZipFile(cache/lexicon) as z:
     for tier in ("gold", "silver"):
         extra = json.loads(z.read("misaki/data/us_"+tier+".json"))

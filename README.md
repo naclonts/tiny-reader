@@ -223,7 +223,8 @@ and switching to the finished file.
 Tiny Reader uses nearby words and punctuation to pick between pronunciations.
 Try “I live near a theater that plays live music” or “They record the record.”
 It also softens “to” in connected speech and uses a fuller vowel before a
-pause. These rules can still guess wrong when the sentence is ambiguous.
+pause. “And” uses the vowel in “hand” without forcing emphasis.
+These rules can still guess wrong when the sentence is ambiguous.
 
 Nano and Mini share an offline English pronunciation pipeline. It recognizes
 initialisms like US and PDF, looks up words in the Kitten and Misaki dictionaries,
