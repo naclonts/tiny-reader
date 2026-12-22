@@ -5,6 +5,47 @@ Only the original v0.20 private key can update those installations. Keep
 
     7c271769beee54274eac3193c15a1f535e5891d3328ed37bdcc96d7eb03b75a7
 
+## One-time owner setup on Debian
+
+Start on your own encrypted laptop with an encrypted external drive mounted.
+Check the protections in step 4 below first. Disconnect screen sharing.
+Install prerequisites if needed with
+`sudo apt install gh python3 default-jdk-headless`. Use a current official
+GitHub CLI and a private terminal. Run as your normal user from this reviewed checkout.
+
+    python3 -I release/bootstrap.py
+
+1. Sign in through GitHub CLI as naclonts if prompted. The script checks owner
+   admin access, environment reviewer and branch/tag rules, signing secret
+   names and access to the environment encryption public key. GitHub checks
+   actual write permission on upload. No token belongs in chat.
+2. Enter the absolute path of a private directory on the second drive.
+   Create one with `mkdir -m 700 /path/on/mounted-drive/tiny-reader` first.
+   The script requires a different filesystem. You must verify the drive is
+   persistent and encrypted. Do not use a RAM disk or temporary storage.
+3. Enter the original v0.20 PKCS12 path if available. Only if permanently
+   lost and a one-time incompatible reset has been authorized, type `RESET`.
+   Save a unique random password in your password manager first (at least
+   20 printable ASCII characters without spaces for a new key). Type it
+   twice at the hidden prompts. No password file is created.
+4. The script keeps one identity in `~/.tiny-reader-signing/tiny-reader.p12`,
+   copies the encrypted PKCS12 to your backup directory, compares the bytes
+   and proves the private key works from each copy. Type `UPLOAD` after
+   saving the password separately. The script sends both values via stdin
+   to GitHub CLI for android-signing only. It verifies names and records
+   public fingerprint and upload timestamps locally. Eject and secure the
+   drive. Keep the laptop directory, including receipts, intact.
+5. Send **only the public SHA-256 certificate fingerprint** for review.
+   No pin, tag or release is changed. A reset cannot update v0.20. Wait
+   for a reviewed pin migration and the continuity tests below.
+
+For a retry use exactly the same command, drive and password. Existing
+receipted uploads are skipped. If GitHub accepted a write before its local
+receipt was saved, or files or timestamps disagree, stop for private owner
+inspection. Never delete the identity to fix an upload. For a lost laptop
+restore the backed-up key against the then-current reviewed pin using the
+offline procedure below. The bootstrap recovery prompt targets v0.20 only.
+
 ## Recover and protect the key
 
 1. On a trusted Linux machine with JDK 17, recover the owner's original
