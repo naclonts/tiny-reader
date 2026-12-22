@@ -168,30 +168,10 @@ release device. Its debug key cannot update a release build.
 
 ### Publishing a release
 
-Keep the original encrypted `tiny-reader.p12` and its password backed up
-separately outside the repository. Never regenerate the signing key. The
-public certificate SHA-256 is
-`7c271769beee54274eac3193c15a1f535e5891d3328ed37bdcc96d7eb03b75a7`.
-
-1. Once, set the repository Actions secrets `TINY_READER_KEYSTORE` (base64
-   of the encrypted PKCS12 file) and `TINY_READER_PASSWORD`. On a trusted
-   computer with GitHub CLI authenticated as the owner, JDK 17 and OpenSSL,
-   run `release/configure.sh /path/to/private-directory`. This directory
-   must contain `tiny-reader.p12` and `password.txt`. Keep both private.
-2. Increment both `versionCode` and `versionName` in AndroidManifest.xml.
-   Merge the reviewed changes into main. Run **Build Android APK** manually
-   to test signing without publishing from a branch.
-3. Tag the reviewed commit with the exact version, e.g. `git tag v0.21`,
-   then `git push origin v0.21`. The tag workflow builds, tests, verifies the
-   pinned signer, and publishes `TinyReader.apk` and `update.json` together.
-   Only tag trusted commits. Never reuse version codes or replace assets in
-   a published release.
-
-For a manual release, run `release/local.sh v0.21 /path/to/private-directory`
-using the matching version. Outputs are under `build/release/`. If the
-workflow is unavailable, publish these two files on the matching GitHub tag
-with `RELEASE_TAG=v0.21 release/publish.sh`. A missing or mismatched key stops
-signing. No debug key is substituted.
+Follow the [release and recovery runbook](release/README.md) before tagging.
+Use the original v0.20 signing key and the protected android-signing environment.
+Manual runs on main test signing without publishing. Only new, reviewed version
+tag pushes can publish.
 
 ### Optional download page
 
