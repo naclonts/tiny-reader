@@ -28,10 +28,13 @@ Only the original v0.20 private key can update those installations. Keep
    organization-level TINY_READER_KEYSTORE, TINY_READER_PASSWORD and
    APPROVED_APK_SHA256 secrets. Otherwise GitHub can fall back to those
    values. A selected ref can change its own workflow before any in-repo
-   trust check executes. Protect main with required review, restrict
+   trust check executes. Restrict main writes to trusted maintainers, restrict
    creation of v* tags to maintainers, block tag updates/deletion and enable
    immutable releases. Create the GitHub environment `android-signing` with
    deployment rules for branch main and tags v* only. Require trusted reviewers and disable bypass.
+   A sole maintainer who triggers and reviews deployments must leave
+   Prevent self-review off. Review the exact commit SHA, including direct
+   main pushes, before each approval.
    Create a separate android-promotion environment for v* tags only with
    required owner review. Keep signing keys out of it. Do not enable automated
    releases if these protections cannot be configured. Review the exact commit and workflow before
@@ -43,6 +46,24 @@ Only the original v0.20 private key can update those installations. Keep
    Check names with `gh secret list --env android-signing -R naclonts/tiny-reader`.
    Never rely on Actions for backup.
 
+## Prove signing continuity before relying on automation
+
+After restoring the original key, run Build Android APK manually twice on
+main in separate workflow runs. Verify each signed artifact independently
+as below and compare the SHA-256 certificate digest from apksigner with
+the published v0.20 pin. Record the run IDs, commit, package, version code,
+certificate and APK hashes. The APK hashes can differ. The certificate must
+stay the same. Test the upgrade from the public v0.20 APK to the exact tag
+build before approving publication.
+
+If the key cannot be recovered, stop. A new identity cannot update v0.20.
+Any separately approved reset requires owner-controlled encrypted backups,
+successful independent restores, protected environment access and a reviewed
+pin change. Before distributing a reset build, use two separate clean CI runs
+on increasing versions with the same stored key. On a fresh test device,
+install the first, save sample data and update in place to the second.
+Keep the old public assets and document the compatibility break.
+
 ## Prepare a release
 
 - Leave failed v0.21 untouched. Use a new version such as 0.22 with code 22.
@@ -51,7 +72,7 @@ Only the original v0.20 private key can update those installations. Keep
   Preflight checks both numeric coordinates against v0.21, Latest and every
   public release including prereleases. It blocks missing update.json files.
   Deleted releases and private previews require an owner-maintained record.
-  The current 0.21 manifest intentionally cannot pass production preflight.
+  The first candidate after the reserved tag is v0.22 (code 22).
 - On Linux with ANDROID_HOME, platform 35 and Build Tools 35.0.0, run
   `python3 -m unittest discover -s release`, `./build.sh --test --unsigned`
   and `release/rehearse.sh`. Rehearsal rejects a disposable key against the
